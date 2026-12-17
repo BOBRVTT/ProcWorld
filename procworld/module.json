@@ -15,7 +15,7 @@
   "readme": "README.md",
   "bugs": "https://discord.gg/JkZGY378sp",
   "manifest": "https://raw.githubusercontent.com/BOBRVTT/ProcWorld/main/procworld/module.json",
-  "download": "https://github.com/BOBRVTT/ProcWorld/releases/latest/download/procworld.zip",
+  "download": "https://raw.githubusercontent.com/BOBRVTT/ProcWorld/main/procworld.zip",
   "compatibility": {
     "minimum": "13",
     "verified": "14.371"
