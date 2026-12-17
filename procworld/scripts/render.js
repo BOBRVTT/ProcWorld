@@ -1,0 +1,280 @@
+// ProcWorld © 2026 BOBRVTT. Все права защищены / All rights reserved. См. LICENSE.
+// «Живая» отрисовка карты: никаких картинок в папке мира.
+// Локальная карта режется на куски (чанки) по 25x25 клеток, куски рисуются только когда попадают в кадр,
+// векторно — поэтому изображение остаётся чётким при любом приближении.
+import { paintChunk } from "./art.js";
+import { PALETTE, T, COLORS, decor, D, TYPES, climate, FEY_LAND as FEY } from "./gen.js";
+import { Ink, ICON, dungeonIcon, decorateHex, shoreEdge, trail, mix, setSnow, feySparks } from "./mapart.js";
+import { seeded } from "./rng.js";
+import { settlementName, dungeonName } from "./names.js";
+import { hash } from "./gen.js";
+
+const CH = 25;            // клеток в куске
+const BUDGET = 4;         // сколько кусков строим за кадр
+const KEEP = 260;         // сколько кусков держим в памяти
+const NATURAL_JITTER = new Set([T.grass, T.forest, T.dirt, T.desert, T.sand, T.meadow, T.stone, T.garden, T.dfloor, T.snow]);
+const TREE = [0x1f4d22, 0x275a28, 0x1a421d], TREE_HI = 0x35703a;
+const FLOWERS = [0xffffff, 0xf2d54a, 0xe57fb0, 0x7fb0f2];
+
+const v8 = () => "rect" in PIXI.Graphics.prototype; // PixiJS 8 — другой API рисования
+
+function shade(c, f) {
+  const r = Math.min(255, ((c >> 16) & 255) * f), g = Math.min(255, ((c >> 8) & 255) * f), b = Math.min(255, (c & 255) * f);
+  return (r << 16) | (g << 8) | (b | 0);
+}
+const bucket = (map, color, item) => { let l = map.get(color); if (!l) map.set(color, l = []); l.push(item); };
+
+function flush(g, rects, circles) {
+  const modern = v8();
+  for (const [color, list] of rects) {
+    if (modern) { for (const [x, y, w, h] of list) g.rect(x, y, w, h); g.fill({ color }); }
+    else { g.beginFill(color); for (const [x, y, w, h] of list) g.drawRect(x, y, w, h); g.endFill(); }
+  }
+  for (const [color, list] of circles) {
+    if (modern) { for (const [x, y, r] of list) g.circle(x, y, r); g.fill({ color }); }
+    else { g.beginFill(color); for (const [x, y, r] of list) g.drawCircle(x, y, r); g.endFill(); }
+  }
+}
+// Фигуры рисуются строго по порядку, подряд идущие одного цвета — одной заливкой
+export function draw(g, ops) {
+  const modern = v8();
+  for (let i = 0; i < ops.length;) {
+    const [, color, alpha] = ops[i];
+    if (!modern) g.beginFill(color, alpha);
+    for (; i < ops.length && ops[i][1] === color && ops[i][2] === alpha; i++) {
+      const [k, , , v] = ops[i];
+      if (k === "r") modern ? g.rect(...v) : g.drawRect(...v);
+      else if (k === "c") modern ? g.circle(...v) : g.drawCircle(...v);
+      else modern ? g.poly(v) : g.drawPolygon(v);
+    }
+    modern ? g.fill({ color, alpha }) : g.endFill();
+  }
+}
+function polygon(g, flat, color) {
+  if (v8()) { g.poly(flat); g.fill({ color }); } else { g.beginFill(color); g.drawPolygon(flat); g.endFill(); }
+}
+
+export class MapLayer {
+  constructor() {
+    this.root = new PIXI.Container();
+    this.root.eventMode = "none";
+    this.root.zIndex = -1e6;
+    this.chunks = new Map();
+    this.model = null; this.size = 50; this.signature = "";
+    this.tick = () => this.update();
+  }
+  attach() {
+    const d = canvas.dimensions;
+    this.root.position.set(d.sceneX ?? 0, d.sceneY ?? 0);
+    // Кладём слой в основную группу: выше заливки фона сцены, но ниже тайлов, токенов и т.д.
+    const primary = canvas.primary, layers = primary?.constructor?.SORT_LAYERS;
+    Object.assign(this.root, { elevation: -1e5, sortLayer: layers?.BACKGROUND ?? 0, sort: -1e6, zIndex: -1e6 });
+    if (primary) { primary.addChild(this.root); primary.sortDirty = true; primary.sortChildren?.(); }
+    else canvas.stage.addChildAt(this.root, 0);
+    canvas.app.ticker.add(this.tick);
+  }
+  destroy() {
+    canvas.app?.ticker?.remove(this.tick);
+    this.root.parent?.removeChild(this.root);
+    this.root.destroy({ children: true });
+    this.chunks.clear();
+  }
+  clear() { this.chunks.clear(); this.root.removeChildren().forEach(c => c.destroy({ children: true })); this.signature = ""; }
+
+  // ---- локальная карта
+  setLocal(model, { size, seed, col, row }) {
+    this.clear();
+    this.mode = "local"; this.model = model; this.size = size; this.seed = seed;
+    this.gx = col * model.N; this.gy = row * model.N;
+    this.layers = [0, 1, 2, 3, 4, 5].map(() => this.root.addChild(new PIXI.Container()));
+    this.update(true);
+  }
+
+  update(force = false) {
+    if (this.mode !== "local" || !this.model) return;
+    const st = canvas.stage, sc = st.scale.x, scr = canvas.app.screen;
+    const l = (0 - st.position.x) / sc + st.pivot.x, t = (0 - st.position.y) / sc + st.pivot.y;
+    const r = (scr.width - st.position.x) / sc + st.pivot.x, b = (scr.height - st.position.y) / sc + st.pivot.y;
+    const sig = `${Math.round(l)},${Math.round(t)},${sc.toFixed(3)},${scr.width},${scr.height}`;
+    if (!force && sig === this.signature && !this.pending) return;
+    this.signature = sig;
+    const lod = sc >= 0.2 ? 1 : 5, px = CH * this.size, N = this.model.N;
+    const maxC = Math.ceil(N / CH) - 1, pad = px;
+    const c0 = Math.max(0, Math.floor((l - pad) / px)), c1 = Math.min(maxC, Math.floor((r + pad) / px));
+    const r0 = Math.max(0, Math.floor((t - pad) / px)), r1 = Math.min(maxC, Math.floor((b + pad) / px));
+    const need = [];
+    const cx = (l + r) / 2 / px, cy = (t + b) / 2 / px;
+    for (let j = r0; j <= r1; j++) for (let i = c0; i <= c1; i++) {
+      const c = this.chunks.get(`${i},${j}`);
+      c?.parts.forEach(p => p.visible = true);
+      if (!c || c.lod !== lod) need.push([i, j, Math.hypot(i + 0.5 - cx, j + 0.5 - cy)]);
+    }
+    need.sort((p, q) => p[2] - q[2]);
+    for (const [i, j] of need.slice(0, BUDGET)) this.build(i, j, lod);
+    this.pending = need.length > BUDGET;
+    // невидимое прячем, лишнее выбрасываем
+    for (const [k, c] of this.chunks) {
+      const [i, j] = k.split(",").map(Number);
+      c.on = i >= c0 && i <= c1 && j >= r0 && j <= r1;
+      c.parts.forEach(p => p.visible = c.on);
+    }
+    if (this.chunks.size > KEEP) {
+      const far = [...this.chunks.entries()].filter(([, c]) => !c.on).slice(0, this.chunks.size - KEEP);
+      for (const [k, c] of far) { c.parts.forEach(p => p.destroy()); this.chunks.delete(k); }
+    }
+  }
+
+  build(ci, cj, lod) {
+    const key = `${ci},${cj}`;
+    this.chunks.get(key)?.parts.forEach(p => p.destroy({ children: true }));
+    const m = this.model, N = m.N, s = this.size;
+    const x0 = ci * CH, y0 = cj * CH, x1 = Math.min(N, x0 + CH), y1 = Math.min(N, y0 + CH);
+    let layers, labels = [];
+    if (lod === 1) ({ layers, labels } = paintChunk(m, { x0, y0, x1, y1, size: s, seed: this.seed, ox: this.gx, oy: this.gy }));
+    else { // издалека — только цвета
+      const ops = [];
+      for (let y = y0; y < y1; y += lod) for (let x = x0; x < x1; x += lod)
+        ops.push(["r", PALETTE[m.at(Math.min(N - 1, x + 2), Math.min(N - 1, y + 2))], 1, [x * s, y * s, lod * s + 1, lod * s + 1]]);
+      layers = [ops, [], [], [], [], []];
+    }
+    const parts = layers.map((ops, n) => { const g = new PIXI.Graphics(); draw(g, ops); this.layers[n].addChild(g); return g; });
+    const PT = foundry.canvas?.containers?.PreciseText ?? globalThis.PreciseText ?? PIXI.Text;
+    const style = v8() ? { fontFamily: "Signika", fontSize: s * 0.26, fill: "#fff3d0", stroke: { color: "#2a1a0a", width: 3 } }
+      : { fontFamily: "Signika", fontSize: s * 0.26, fill: "#fff3d0", stroke: "#2a1a0a", strokeThickness: 3 };
+    for (const l of labels) {
+      const text = new PT(l.text, style);
+      text.anchor?.set(0.5, 0.5); text.position.set(l.x, l.y);
+      this.layers[5].addChild(text); parts.push(text);
+    }
+    this.chunks.set(key, { parts, lod });
+  }
+
+  // ---- карта мира
+  setWorld({ scene, oc, or, seed, cols, rows, hexPos, terrainAt, poiAt, canSee = null, ruinedAt = null, deadAt = null, megaAt = null }) {
+    this.clear();
+    this.mode = "world"; this.model = null;
+    const grid = scene.grid, cache = new Map();
+    // Данные одного гекса: местность, высота, углы, центр (считаем по требованию, в том числе для соседей за краем)
+    const cell = (i, j) => {
+      const key = `${i},${j}`;
+      let c = cache.get(key);
+      if (c) return c;
+      const pos = hexPos(scene, oc + j, or + i, oc, or), ctr = grid.getCenterPoint({ i, j });
+      const seen = !canSee || canSee(i, j);
+      c = { i, j, col: oc + j, row: or + i, x: ctr.x, y: ctr.y, seen, t: terrainAt(...pos, oc + j, or + i), e: climate(pos[0], pos[1], seed).e, pos };
+      c.rnd = seeded(c.col, c.row, seed + 4242);
+      cache.set(key, c);
+      return c;
+    };
+    const verts = c => c.v ??= grid.getVertices({ i: c.i, j: c.j }).map(p => [p.x, p.y]);
+    const near = c => c.n ??= (grid.getAdjacentOffsets?.({ i: c.i, j: c.j }) ?? (c.i & 1
+      ? [[-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0], [1, 1]] : [[-1, -1], [-1, 0], [0, -1], [0, 1], [1, -1], [1, 0]]
+    ).map(([a, b]) => ({ i: c.i + a, j: c.j + b }))).map(o => cell(o.i, o.j));
+    // сосед, лежащий за стороной k (ближайший центр к середине стороны)
+    const across = (c, k) => {
+      const v = verts(c), a = v[k], b = v[(k + 1) % v.length], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      let best = null, bd = 1e9;
+      for (const n of near(c)) { const d = Math.hypot(n.x - mx, n.y - my); if (d < bd) { bd = d; best = n; } }
+      return best;
+    };
+
+    const cells = [];
+    for (let i = -1; i <= rows; i++) for (let j = -1; j <= cols; j++) cells.push(cell(i, j));
+
+    // 1. заливка гексов: цвет с лёгкой «вышивкой» по высоте и случайному оттенку
+    const fills = new Map();
+    for (const c of cells) {
+      let color;
+      if (!c.seen) color = 0x26262a;
+      else if (c.t === "water") color = mix(0x2a5f9e, 0x4d92cf, Math.max(0, Math.min(1, (c.e - 0.2) / 0.2)));
+      else color = shade(parseInt(COLORS[c.t].slice(1), 16), 0.95 + (c.e - 0.5) * 0.3 + (c.rnd() - 0.5) * 0.07);
+      c.color = color;
+      const flat = verts(c).flat();
+      if (!fills.has(color)) fills.set(color, []);
+      fills.get(color).push(flat);
+    }
+    const base = new Ink();
+    for (const [color, list] of fills) for (const flat of list) { base.poly(color, flat); base.line(color, 1.5, flat, 1, true); }
+    const gBase = new PIXI.Graphics(); base.paint(gBase); this.root.addChild(gBase);
+
+    // 2. берега, границы местности и украшения
+    const ink = new Ink();
+    for (const c of cells) {
+      if (!c.seen) continue;
+      const v = verts(c);
+      for (let k = 0; k < v.length; k++) {
+        const n = across(c, k);
+        if (!n?.seen) continue;
+        const a = v[k], b = v[(k + 1) % v.length];
+        if ((c.t === "water") !== (n.t === "water")) {
+          if (c.t === "water") shoreEdge(ink, a, b, false);
+          else { // пена чуть внутри суши
+            const f = p => [p[0] + (c.x - p[0]) * 0.05, p[1] + (c.y - p[1]) * 0.05];
+            shoreEdge(ink, f(a), f(b), true);
+          }
+        } else if (c.t !== n.t && c.t !== "water" && (c.i * 1000 + c.j) < (n.i * 1000 + n.j)) {
+          ink.line(0x000000, 2.2, [a[0], a[1], b[0], b[1]], 0.1);
+        }
+      }
+    }
+    const icons = [];
+    for (const c of cells) {
+      if (!c.seen) continue;
+      const kind = poiAt(c.col, c.row, ...c.pos);
+      if (kind) { icons.push({ kind, x: c.x, y: c.y, col: c.col, row: c.row, c, dead: kind !== "dungeon" && !!deadAt?.(...c.pos), mega: kind === "city" && !!megaAt?.(c.col, c.row) }); continue; }
+      const shore = c.t === "water" && near(c).some(n => n.t !== "water");
+      const cold = c.t === "water" && (near(c).some(n => n.t === "snow") || climate(c.pos[0], c.pos[1], seed).c < 0.43); // холодное море: льдины
+      c.deco = [c.y, () => decorateHex(ink, c.t, c.x, c.y, c.rnd, { e: c.e, shore, cold })];
+    }
+    cells.filter(c => c.deco).sort((p, q) => p.deco[0] - q.deco[0]).forEach(c => c.deco[1]());
+
+    // 3. тропинки между соседними поселениями (по суше, к заброшенным не ведём)
+    const living = icons.filter(o => o.kind !== "dungeon").map(o => ({ ...o, ruined: o.dead || !!ruinedAt?.(o.col, o.row, o.kind) }));
+    const landAt = (x, y) => { let best = null, bd = 1e9; for (const c of cells) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; best = c; } } return best.t !== "water"; };
+    const done = new Set();
+    for (const a of living) {
+      if (a.kind !== "village" || a.ruined) continue;
+      let best = null, bd = 330;
+      for (const b of living) { if (b === a || b.ruined) continue; const d = Math.hypot(a.x - b.x, a.y - b.y); if (d < bd) { bd = d; best = b; } }
+      if (!best) continue;
+      const key = [a.col + "," + a.row, best.col + "," + best.row].sort().join("|");
+      if (done.has(key)) continue;
+      done.add(key);
+      let dry = true;
+      for (let s = 1; s < 8; s++) dry &&= landAt(a.x + (best.x - a.x) * s / 8, a.y + (best.y - a.y) * s / 8);
+      if (!dry) continue;
+      const dx = best.x - a.x, dy = best.y - a.y, len = Math.hypot(dx, dy), ra = 28, rb = best.mega ? 56 : best.kind === "city" ? 40 : 28;
+      trail(ink, [a.x + dx / len * ra, a.y + dy / len * ra], [best.x - dx / len * rb, best.y - dy / len * rb], seeded(a.col, a.row, seed + 77));
+    }
+
+    // 4. значки: заброшенные города и деревни рисуются иначе, чем живые
+    const names = [];
+    icons.sort((p, q) => p.y - q.y);
+    for (const o of icons) {
+      const ruined = o.kind !== "dungeon" && !o.dead && !!ruinedAt?.(o.col, o.row, o.kind);
+      const text = o.kind === "dungeon" ? dungeonName(seed, o.col, o.row) : settlementName(o.kind, seed, o.col, o.row);
+      const key = o.kind === "dungeon" ? dungeonIcon(text) : o.dead ? `${o.kind}_dead` : ruined ? `${o.kind}_ruin` : o.mega ? "metropolis" : o.kind;
+      setSnow(o.c.t === "snow");
+      ICON[key](ink, o.x, o.y, seeded(o.col, o.row, seed + 31));
+      setSnow(false);
+      if (FEY.has(o.c.t)) feySparks(ink, o.x, o.y, seeded(o.col, o.row, seed + 33));
+      names.push({ ...o, text, ruined });
+    }
+    const gDecor = new PIXI.Graphics(); ink.paint(gDecor); this.root.addChild(gDecor);
+
+    // 5. названия
+    const PT = foundry.canvas?.containers?.PreciseText ?? globalThis.PreciseText ?? PIXI.Text;
+    const mkStyle = (fill, italic) => v8()
+      ? { fontFamily: "Signika", fontSize: 15, fontWeight: "600", fontStyle: italic ? "italic" : "normal", fill, align: "center", wordWrap: true, wordWrapWidth: 112, stroke: { color: "#1c110a", width: 4 } }
+      : { fontFamily: "Signika", fontSize: 15, fontWeight: "600", fontStyle: italic ? "italic" : "normal", fill, align: "center", wordWrap: true, wordWrapWidth: 112, stroke: "#1c110a", strokeThickness: 4 };
+    for (const o of names) {
+      const big = o.mega && !o.ruined && !o.dead; // мегаполис: золотое название крупнее
+      const style = mkStyle(o.dead ? "#a6f0b8" : o.ruined ? "#c9ccc0" : big ? "#ffd65c" : o.kind === "dungeon" ? "#f0dcc8" : "#fff6dc", o.ruined || o.dead);
+      if (big) { style.fontSize = 19; style.fontWeight = "700"; style.wordWrapWidth = 150; }
+      const label = new PT(big ? `★ ${o.text} ★` : o.text, style);
+      label.anchor?.set(0.5, 0);
+      label.position.set(o.x, o.y + (big ? 46 : o.kind === "city" ? 38 : o.kind === "village" ? 33 : 29));
+      this.root.addChild(label);
+    }
+  }
+}

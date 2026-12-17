@@ -1,0 +1,44 @@
+{
+  "id": "procworld",
+  "title": "ProcWorld: бесконечный мир",
+  "description": "Гексагональная карта мира и процедурные локальные карты: биомы, города, деревни, порты, замки, многоэтажные подземелья, ИИ жителей и зверей, задания и путешествия.",
+  "version": "0.47.0",
+  "authors": [
+    {
+      "name": "BOBRVTT",
+      "url": "https://boosty.to/bobrvtt",
+      "flags": {}
+    }
+  ],
+  "url": "https://boosty.to/bobrvtt",
+  "license": "LICENSE",
+  "readme": "README.md",
+  "bugs": "https://discord.gg/JkZGY378sp",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14.371"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "dnd5e",
+        "type": "system",
+        "compatibility": {
+          "minimum": "5.0.0",
+          "verified": "6.1.2"
+        }
+      }
+    ]
+  },
+  "esmodules": [
+    "scripts/main.js"
+  ],
+  "styles": [
+    "styles/procworld.css"
+  ],
+  "socket": true,
+  "flags": {
+    "copyright": "(c) 2026 BOBRVTT. All rights reserved.",
+    "donate": "https://www.donationalerts.com/r/bob_rov"
+  }
+}
