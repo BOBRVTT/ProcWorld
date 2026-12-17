@@ -1,7 +1,7 @@
 {
   "id": "procworld",
-  "title": "ProcWorld: бесконечный мир",
-  "description": "Гексагональная карта мира и процедурные локальные карты: биомы, города, деревни, порты, замки, многоэтажные подземелья, ИИ жителей и зверей, задания и путешествия.",
+  "title": "ProcWorld: Endless World",
+  "description": "Procedurally generated endless world for D&D 5e: a hex world map and detailed local maps with dozens of biomes, villages, cities and megacities, ports, castles, multi-level dungeons, living NPCs and wildlife with AI, quests, travel and building.",
   "version": "0.47.0",
   "authors": [
     {
