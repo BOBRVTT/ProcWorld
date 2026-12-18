@@ -99,8 +99,41 @@ const ROOM = {
 const WALKABLE = [T.floor, T.floor2, T.wall, T.door];
 
 // lights — необязательный массив: если он передан, очаги, свечи и горны добавляют в него свои точки {x, y, kind} (см. lights.js)
+// 0.48: храм — ровный неф: ковровая дорожка от двери к алтарю, ряды скамей по обе стороны, алтарь со свечами, колонны.
+// Пристройки храма (трансепт и апсида) — свечи, статуи и купель. Только картинка, одинаково для всех карт.
+function furnishTemple(m, p, b, lights) {
+  const ins = { S: [0, -1], N: [0, 1], E: [-1, 0], W: [1, 0] }[b.face], vert = ins[0] === 0;
+  const L = vert ? b.h : b.w, S = vert ? b.w : b.h, W = WALL_T;
+  // u — вдоль оси от двери вглубь, v — поперёк; в клетки карты
+  const at = (u, v) => { const ax = vert ? v : (ins[0] > 0 ? u : b.w - u), ay = vert ? (ins[1] > 0 ? u : b.h - u) : v; return [b.x + ax, b.y + ay]; };
+  const rect = (c, u, v, du, dv, a = 1) => { const [x1, y1] = at(u, v), [x2, y2] = at(u + du, v + dv); p.r(c, Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1), a); };
+  const circ = (c, u, v, r, a = 1) => p.c(c, ...at(u, v), r, a);
+  const light = (u, v, kind = "candle") => { if (lights) { const [x, y] = at(u, v); lights.push({ x, y, kind }); } };
+  const mid = S / 2, aisle = Math.min(1.6, S * 0.22);
+  if (b.pid >= 0) { // пристройка храма
+    rect(0x7a1f1f, W + 0.4, mid - 0.6, L - 2 * W - 0.8, 1.2, 0.55);
+    circ(0x8d8a84, L * 0.55, mid, 0.55); circ(0xc9c2b2, L * 0.55, mid, 0.42); circ(0xece6d8, L * 0.55, mid - 0.05, 0.22); // статуя на постаменте
+    for (const v of [W + 0.45, S - W - 0.45]) { circ(0xffd86a, L * 0.55, v, 0.35, 0.22); circ(0xf3ecd8, L * 0.55, v, 0.08); circ(0xf08a30, L * 0.55, v, 0.04); light(L * 0.55, v); }
+    return;
+  }
+  const altarU = L - W - 1.6;
+  rect(0x7a1f1f, W, mid - aisle / 2, altarU - W + 0.2, aisle, 0.85); rect(0xc9a23a, W, mid - aisle / 2 + 0.08, altarU - W + 0.2, 0.06, 0.8); rect(0xc9a23a, W, mid + aisle / 2 - 0.14, altarU - W + 0.2, 0.06, 0.8);
+  rect(0x8d8a84, altarU - 0.3, W + 0.3, 0.3, S - 2 * W - 0.6, 0.9); // ступень к алтарю
+  rect(0xd8d2c4, altarU + 0.2, mid - 1.1, 1, 2.2); rect(0xf3ecd8, altarU + 0.3, mid - 0.95, 0.8, 1.9); rect(0x7a1f1f, altarU + 0.2, mid - 0.25, 1, 0.5, 0.9); // алтарь с покровом
+  circ(0xc9a23a, altarU + 0.7, mid, 0.18);
+  for (const v of [mid - 1.6, mid + 1.6]) { circ(0xffd86a, altarU + 0.7, v, 0.45, 0.22); circ(0xd8b045, altarU + 0.7, v, 0.18); circ(0xf3ecd8, altarU + 0.7, v, 0.08); circ(0xf08a30, altarU + 0.7, v, 0.04); light(altarU + 0.7, v); }
+  // скамьи рядами
+  const pewLen = mid - aisle / 2 - W - 0.5;
+  if (pewLen >= 1) for (let u = W + 1.6; u + 0.6 < altarU - 1.1; u += 1.35) for (const v0 of [W + 0.35, mid + aisle / 2 + 0.15]) {
+    rect(0x4a3420, u, v0, 0.62, pewLen); rect(0x8a6a44, u + 0.2, v0 + 0.06, 0.34, pewLen - 0.12);
+  }
+  // колонны вдоль стен
+  for (let u = W + 1.2; u < L - W - 0.8; u += 2.7) for (const v of [W + 0.1, S - W - 0.1]) { circ(0x5f5c58, u, v, 0.34); circ(0xb5b0a6, u, v, 0.26); }
+}
+
 export function furnish(m, p, b, seed, chest, lights) {
   if (b.w < 4 || b.h < 4) return;
+  if (b.role === "temple" && !b.castle) return furnishTemple(m, p, b, lights);
   const rand = seeded(b.x, b.y, seed + 555);
   // клетка пола под точкой: пол, а также кольцо стен (мебель стоит вплотную к стене, то есть частично на ней)
   const floor = (x, y) => WALKABLE.includes(m.at(Math.floor(x), Math.floor(y)));

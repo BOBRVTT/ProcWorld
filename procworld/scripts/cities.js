@@ -4,6 +4,8 @@ import { T } from "./gen.js";
 import { pick, between } from "./rng.js";
 import { ringWall, tower as makeTower, wallSeg } from "./walls.js";
 import { castle } from "./features.js";
+import { houseDims } from "./local.js";
+import { greens } from "./parks.js";
 
 export function buildShapedCity(m, rand, style) {
   const N = m.N, mid = N >> 1, TAU = Math.PI * 2, K = 36;
@@ -146,6 +148,7 @@ export function buildShapedCity(m, rand, style) {
   }
   m.npc.push({ role: "guard", x: kx - 2, y: ky + 13 }, { role: "guard", x: kx + 2, y: ky + 13 });
   m.places.keep = [kx, ky]; m.places.market = [mx, style === "radial" ? my + 23 : my];
+  m.marketC = [mx, my, style === "radial" ? 25 : 13]; // 0.48: центр и радиус рыночной площади
   if (m.v5) m.npc.push({ role: "noble", job: "ruler", x: kx, y: ky - 1 }, { role: "noble", job: "noble", x: kx + 9, y: ky + 2 }, { role: "folk", job: "cook", x: kx - 10, y: ky - 1 }, { role: "guard", x: kx + 9, y: ky + 6 });
   else m.npc.push({ role: "noble", job: "ruler", x: hall.x + 4, y: hall.y + 4 }, { role: "noble", job: "noble", x: hall.x + 10, y: hall.y + 5 });
   for (let k = 0; k < 8; k++) {
@@ -199,14 +202,15 @@ export function buildShapedCity(m, rand, style) {
 
   // особые здания и жильё
   const face = (x, y) => Math.abs(x - mid) > Math.abs(y - mid) ? (x > mid ? "W" : "E") : (y > mid ? "N" : "S");
-  const house = (x, y, w, h, role, floor = T.floor) => m.canBuild(x, y, w, h, 1) ? m.building(x, y, w, h, { face: face(x, y), role, floor }) : null;
+  const house = (x, y, w, h, role, floor = T.floor, manor = false) => m.canBuild(x, y, w, h, 1) ? m.building(x, y, w, h, { face: face(x, y), role, floor, manor }) : null;
   const special = [["temple", 12, 15, "priest"], ["tavern", 12, 9, "tavern"], ["forge", 9, 8, "smith"], ["barracks", 15, 8, "guard"]];
   if (mega) special.push(...[["temple", 12, 15, "priest"], ["temple", 12, 15, "priest"], ["tavern", 12, 9, "tavern"], ["tavern", 12, 9, "tavern"], ["tavern", 12, 9, "tavern"],
     ["tavern", 12, 9, "tavern"], ["forge", 9, 8, "smith"], ["forge", 9, 8, "smith"], ["barracks", 15, 8, "guard"], ["barracks", 15, 8, "guard"]]);
   for (const [kind, w, h, job] of special) {
     for (let n = 0; n < 600; n++) {
       const [x, y] = pt(rand() * TAU, 25 + rand() * (R - 45));
-      const b = house(x, y, w, h, kind, kind === "temple" ? T.floor2 : T.floor);
+      const [ww, hh] = kind === "temple" && m.fx >= 5 && (face(x, y) === "E" || face(x, y) === "W") ? [h, w] : [w, h]; // 0.48: неф вдоль оси вход — алтарь
+      const b = house(x, y, ww, hh, kind, kind === "temple" ? T.floor2 : T.floor);
       if (!b) continue;
       m.places[kind] ??= [x + (w >> 1), y + (h >> 1)];
       m.npc.push({ role: job === "priest" || job === "guard" ? job : "folk", job, x: x + 3, y: y + 3 });
@@ -214,13 +218,15 @@ export function buildShapedCity(m, rand, style) {
       break;
     }
   }
+  greens(m, mid, mid, 30, R - 30, mega ? "mega" : "city"); // 0.48: сады, парки, лабиринты — до жилых домов
   let count = 0;
   for (let n = 0, lim = mega ? 40000 : 9000, most = mega ? 1150 : 370; n < lim && count < most; n++) {
     const a = rand() * TAU, d = Math.sqrt(rand()) * (radius(a) - 9), [x, y] = pt(a, d);
     const sector = Math.floor((((a - rot) % TAU + TAU) % TAU) / TAU * 8) % 4;
     if (sector === 2 && rand() < 0.6) continue; // зелёный квартал
     const [lo, hi] = sector === 0 ? [9, 12] : [8, 10];
-    const b = house(x, y, between(rand, lo, hi), between(rand, 6, 7), "house");
+    const hd = houseDims(m, rand, between(rand, lo, hi), between(rand, 6, 7));
+    const b = house(x, y, hd.w, hd.h, "house", T.floor, !!hd.manor);
     if (b) { count++; m.npc.push({ role: "folk", x: b.out[0], y: b.out[1] }); }
   }
   for (let y = mid - R; y < mid + R; y++) for (let x = mid - R; x < mid + R; x++)

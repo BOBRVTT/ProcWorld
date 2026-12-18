@@ -6,6 +6,7 @@ import { T } from "./gen.js";
 import { LocalMap } from "./local.js";
 import { seeded, pick, between } from "./rng.js";
 import { buildUnderwater } from "./underwater.js";
+import { undercity } from "./undercity.js";
 
 export const STYLES = {
   ruins: { name: "Древние руины", rooms: "rect", corr: 2, decor: ["rubble", "pillars"], light: 0.3 },
@@ -50,7 +51,8 @@ export const floorDanger = (floor, step, diff) => (1 + (floor - 1) * step / 100)
 export function buildDungeon5({ seed, col, row, floor = 1, floors = 1, style = "ruins", rooms: want = 20, traps = "normal", secrets = "normal", treasure = "normal", reward = "normal", difficulty = "normal", step = 25, fx = 0 }) {
   if (style === "underwater") return buildUnderwater({ seed, col, row, floor, floors, treasure, reward, difficulty, step }, { AMOUNT, REWARD, floorDanger });
   const rand = seeded(col * 97 + floor * 13, row * 89 + floor * 7, seed + 4040);
-  const S = STYLES[style] ?? STYLES.ruins, N = 100, m = new LocalMap(N);
+  const under = style === "city" && fx >= 5 && floor === 1; // 0.48: большой подземный город с жителями (ниже — его катакомбы)
+  const S = STYLES[style] ?? STYLES.ruins, N = under ? 150 : 100, m = new LocalMap(N);
   m.g.fill(T.void);
   Object.assign(m, { dungeon5: true, style, floor, floors, rooms: [], doors: [], traps: [], lightsD: [], pillars: [], props: [], notes: [] });
   const dig = (x, y, t = T.dfloor) => { if (x > 0 && y > 0 && x < N - 1 && y < N - 1 && m.at(x, y) === T.void) m.put(x, y, t); };
@@ -78,7 +80,8 @@ export function buildDungeon5({ seed, col, row, floor = 1, floors = 1, style = "
   };
 
   const count = Math.max(4, Math.min(40, want));
-  if (S.rooms === "cave") cave(m, rand, count);
+  if (under) undercity(m, rand, N, { seed, fx, floor });
+  else if (S.rooms === "cave") cave(m, rand, count);
   else if (S.rooms === "tunnels") tunnels(m, rand, count, dig, addRoom);
   else {
     if (S.rooms === "hall" || S.rooms === "city") addRoom({ x: 30 + between(rand, -4, 4), y: 30 + between(rand, -4, 4), w: S.rooms === "city" ? 36 : 22, h: S.rooms === "city" ? 32 : 18, kind: "hall" });
@@ -99,7 +102,7 @@ export function buildDungeon5({ seed, col, row, floor = 1, floors = 1, style = "
   first.kind = "entry";
 
   // секретные комнаты: маленькая комната за потайной дверью
-  const nSecret = Math.round((AMOUNT[secrets] ?? 1) * (1 + rand() * 1.5));
+  const nSecret = under ? 0 : Math.round((AMOUNT[secrets] ?? 1) * (1 + rand() * 1.5));
   for (let n = 0, made = 0; n < 60 && made < nSecret; n++) {
     const host = pick(rand, m.rooms.filter(r => !r.secret && r.w >= 4));
     const side = between(rand, 0, 3), w = between(rand, 3, 5), h = between(rand, 3, 5);
@@ -125,13 +128,13 @@ export function buildDungeon5({ seed, col, row, floor = 1, floors = 1, style = "
     m.rooms.push(r2); made++;
   }
 
-  if (S.rooms !== "cave" && S.rooms !== "tunnels") placeDoors(m, rand, S);
+  if (S.rooms !== "cave" && S.rooms !== "tunnels" && !under) placeDoors(m, rand, S);
   if (S.rooms === "cells") prisonCells(m, rand);
-  decorate(m, rand, S, style);
+  if (!under) decorate(m, rand, S, style);
 
   // ловушки: в коридорах и комнатах, кроме входа; сложность и урон растут с этажом и общей сложностью
   const danger = floorDanger(floor, step, difficulty);
-  const nTraps = Math.round((AMOUNT[traps] ?? 1) * (2 + count / 5) * (0.8 + floor * 0.1));
+  const nTraps = under && m.living ? 0 : Math.round((AMOUNT[traps] ?? 1) * (2 + count / 5) * (0.8 + floor * 0.1));
   const floorCells = [];
   for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) if (m.at(x, y) === T.dfloor && Math.hypot(x - first.cx, y - first.cy) > 6) floorCells.push([x, y]);
   for (let n = 0; n < nTraps && floorCells.length; n++) {

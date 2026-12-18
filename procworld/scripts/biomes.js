@@ -513,9 +513,9 @@ function place6(m, rand, kind, ctx, force = false) {
     case "forge": { const b = m.building(cx - 4, cy - 3, 8, 6, { face, role: "forge" }); m.put(cx + 5, cy, T.fire, true); P(m, [cx - 6, cy + 4, "anvil"]); m.npc.push({ role: "smith", x: b.out[0], y: b.out[1] }); break; }
     case "lavatemple": { m.fill(cx - 8, cy - 7, 16, 14, T.floor2, true); for (const [i, j] of [[-6, -5], [5, -5], [-6, 4], [5, 4]]) (m.pillars ??= []).push([cx + i + 0.5, cy + j + 0.5, 0x5a4a48]);
       m.fill(cx - 2, cy - 5, 4, 3, T.altar, true); for (let j = -1; j <= 1; j++) for (let i = -2; i <= 2; i++) m.put(cx + i, cy + 1 + j, T.lava, true); break; }
-    case "burnedfarm": { const b = m.building(cx - 4, cy - 3, 9, 6, { face, role: "house" }); burn(m, b, rand); m.fill(cx + 6, cy - 3, 2, 2, T.scorched, true); P(m, [cx - 7, cy + 4, "burntcart"]); break; }
+    case "burnedfarm": { m._noWings = true; const b = m.building(cx - 4, cy - 3, 9, 6, { face, role: "house" }); m._noWings = false; burn(m, b, rand); m.fill(cx + 6, cy - 3, 2, 2, T.scorched, true); P(m, [cx - 7, cy + 4, "burntcart"]); break; }
     case "burnedcart": P(m, [cx, cy, "burntcart"], [cx + 3, cy + 2, "burntcart"]); m.put(cx - 3, cy, T.bones, true); break;
-    case "burnedruin": { const b = m.building(cx - 5, cy - 4, 10, 8, { face, role: "house" }); burn(m, b, rand, true); break; }
+    case "burnedruin": { m._noWings = true; const b = m.building(cx - 5, cy - 4, 10, 8, { face, role: "house" }); m._noWings = false; burn(m, b, rand, true); break; }
     default: m.fill(cx - 3, cy - 3, 7, 7, T.floor2, true); m.fill(cx - 1, cy - 1, 3, 2, T.altar, true);
   }
   return site;

@@ -41,7 +41,7 @@ const HEX = { cols: 20, rows: 16, size: 100 };
 const LOCAL = { size: 50 };   // пикселей на клетку (5 футов); карта 500x500 клеток = 2500 футов
 const DUN = { size: 50 };
 const V = 6;
-const FX = 4; // 0.47: 4 — вода болот, джунглей и прудов плавно сходит на нет у края биома. 0.46: 3 — реки без обрывов, трава и поля по биому, мостки через болото, высадка на сушу. 2 — города (0.45), 1 — 0.42
+const FX = 5; // 0.48: 5 — дома с пристройками, усадьбы, сады, рынки, лабиринты, лагеря, пещеры. 0.47: 4 — вода болот, джунглей и прудов плавно сходит на нет у края биома. 0.46: 3 — реки без обрывов, трава и поля по биому, мостки через болото, высадка на сушу. 2 — города (0.45), 1 — 0.42
 const HEX_H = HEX.size * 2 / Math.sqrt(3);
 const unloading = new Set(); // сцены, которые удаляем сами или вручную — убитых при этом не записываем
 const models = new Map();    // модели карт по id сцены (на каждом клиенте считаются из сида)
@@ -114,6 +114,20 @@ Hooks.on("getSceneControlButtons", controls => {
   add("pwRename", tr("Переименовать место"), "fa-solid fa-signature", () => run(renameDialog), gm && (type === "local" || type === "dungeon"));
   add("pwNpc", tr("Панель NPC"), "fa-solid fa-users-gear", () => openPanel(), gm);
   add("pwClean", tr("Убрать покинутые карты"), "fa-solid fa-broom", () => run(cleanDialog), gm);
+});
+
+// 0.48: карту мира можно открыть и без открытой сцены — кнопкой во вкладке «Сцены», из окна приветствия или макросом ProcWorld.openWorld()
+Hooks.on("renderSceneDirectory", (app, html) => safe("Кнопка карты мира", () => {
+  if (!game.user.isGM) return;
+  const root = html instanceof HTMLElement ? html : html?.[0]; if (!root || root.querySelector(".pw-open-world")) return;
+  const b = document.createElement("button"); b.type = "button"; b.className = "pw-open-world";
+  b.innerHTML = `<i class="fa-solid fa-earth-europe"></i> ${tr("ProcWorld: карта мира")}`;
+  b.addEventListener("click", ev => { ev.preventDefault(); run(openWorld); });
+  const where = root.querySelector(".header-actions, .directory-header .action-buttons, header .action-buttons, .directory-header") ?? root;
+  where.append(b);
+}));
+Hooks.once("ready", () => { globalThis.ProcWorld = { ...(globalThis.ProcWorld ?? {}), openWorld: () => run(openWorld) };
+  if (game.user.isGM && !canvas.scene) ui.notifications.info(tr("ProcWorld: сцен нет — откройте карту мира кнопкой «ProcWorld: карта мира» во вкладке «Сцены»."));
 });
 
 // ---------------------------------------------------------------- Переименование мест (0.46)
@@ -386,7 +400,8 @@ async function ensureWorld() {
 
 async function openWorld() {
   const scene = await ensureWorld();
-  await scene.view();
+  if (!game.scenes.active) await scene.activate(); // 0.48: в мире ещё нет активной сцены — карта мира становится ею
+  else await scene.view();
   sweep(); // убираем пустые локации
 }
 
@@ -653,6 +668,7 @@ async function getHexScene(world, col, row) {
     }
     await pg.to("npc");
     if (!dead && !fey) await populateWild(scene, model, `h:${key}`, seed); // в мёртвых землях зверей нет
+    if (model.fx >= 5 && model.npc?.some(n => n.job) && !dead) await populateSettlement(scene, model, "village", `h:${key}`, seed, { town: title ?? "этих краёв", col, row }); // 0.48: люди на стоянках, хуторах, в пещерах
     await spawnUndead(scene, model, `h:${key}`, seed);
   }
   await pg.to("decor");
@@ -796,6 +812,12 @@ async function populateWild(scene, model, key, seed) {
   const top = Math.max(1, worldLevel() * 0.75) * danger;
   await spawnSlots(scene, key, monsterSlots(model, game.settings.get(ID, "monsters"), seed).map(px), { seed, disposition: -1,
     poolFor: (slot, all) => customPool(place, "monsters", lvl, all, top) ?? all.filter(e => ["monstrosity", "ooze", "aberration", "giant"].includes(e.kind) && e.walk > 0 && !e.aquatic && e.cr <= top) });
+  // 0.48: логова в пещерах — чудовища или хищники у гнезда
+  const lairs = (model.lairs ?? []).flatMap((l, i) => Array.from({ length: l.n }, (_, k) => ({ slot: `lair${i}_${k}`, group: `lair${i}`, lair: l.kind, x: l.x + (k % 2), y: l.y + (k >> 1) })));
+  if (lairs.length) await spawnSlots(scene, key, lairs.map(px), { seed, disposition: -1,
+    poolFor: (slot, all) => slot.lair === "beasts"
+      ? customPool(place, "dangerous", lvl, all, max) ?? all.filter(e => e.kind === "beast" && e.walk > 0 && !e.aquatic && e.cr <= max && temperOf(e.name, e.cr) !== "flee")
+      : customPool(place, "monsters", lvl, all, top) ?? all.filter(e => ["monstrosity", "ooze", "aberration"].includes(e.kind) && e.walk > 0 && !e.aquatic && e.cr <= top) });
 }
 
 // ---------------------------------------------------------------- Свет
@@ -944,6 +966,7 @@ async function getDungeonScene(world, col, row, floor = 1) {
     if (d.door && st.doors?.[d.c.join(",")] !== undefined) doc.ds = st.doors[d.c.join(",")]; // двери остаются такими, какими их оставили
     walls.push(doc);
   }
+  for (const w of model.walls ?? []) walls.push(wallDoc(w, size)); // 0.48: дома подземного города
   await scene.createEmbeddedDocuments("Wall", walls);
   await pg.to("settle");
   const danger = v5 ? floorDanger(floor, dgen.step ?? 25, dgen.difficulty) : 1;
@@ -953,9 +976,10 @@ async function getDungeonScene(world, col, row, floor = 1) {
     : v5 && dgen.style === "lair" ? ["monstrosity", "beast", "dragon"] : v5 && ["fortress", "prison", "city"].includes(dgen.style) ? ["humanoid", "undead", "monstrosity"]
     : ["undead", "monstrosity", "ooze", "aberration"];
   const amount = AMOUNT[v5 ? dgen.amount ?? game.settings.get(ID, "dungeonAmount") : game.settings.get(ID, "dungeonAmount")] ?? 1;
-  const slots = scaleSlots(model, model.rooms.slice(1).map((r, n) => ({ slot: `r${n}`, x: r.cx, y: r.cy })), amount, seed + floor)
+  const slots = (model.living ? [] : scaleSlots(model, model.rooms.slice(1).map((r, n) => ({ slot: `r${n}`, x: r.cx, y: r.cy })), amount, seed + floor)) // живой подземный город — без чудовищ
     .map(s => ({ ...s, x: s.x * size, y: s.y * size }));
   await pg.to("npc");
+  if (model.living && model.npc?.length) await populateSettlement(scene, model, "city", fk, seed + (floor - 1) * 101, { town: dungeonName(seed, col, row), col, row, wealth: model.wealth }); // 0.48: жители подземного города
   await spawnSlots(scene, fk, slots, { seed: seed + (floor - 1) * 101, disposition: -1, onProgress: (d, t) => progress?.part_(d, t),
     poolFor: (slot, all) => {
       const dl = Math.min(20, worldLevel() + Math.floor((floor - 1) / 2)), sr = seeded(hashStr(slot.slot), floor, seed + 41)(); // этаж глубже — окно уровнем выше

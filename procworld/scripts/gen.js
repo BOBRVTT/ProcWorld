@@ -36,7 +36,9 @@ export const TYPES = [
   // новые биомы (0.41): болота, кровавые топи, джунгли, хвойные леса, выжженные земли, вулканы, острова, подводный мир, горные тропы.
   // Только дописываются в конец: коды старых типов не сдвигаются.
   "mud", "swampwater", "mire", "bloodwater", "jungle", "conifer", "scorched", "basalt", "lava", "cinder",
-  "volcano", "lavaisle", "mistisle", "berg", "seabed", "seagrass", "coral", "abyss", "steps", "trail"
+  "volcano", "lavaisle", "mistisle", "berg", "seabed", "seagrass", "coral", "abyss", "steps", "trail",
+  // 0.48: живая изгородь (сады, лабиринты) — непроходима и непрозрачна (стены Foundry ставит hedgeWalls)
+  "hedge"
 ];
 export const T = Object.fromEntries(TYPES.map((n, i) => [n, i]));
 
@@ -54,7 +56,7 @@ export const COLORS = {
   mud: "#646044", swampwater: "#4a6150", mire: "#4d2c28", bloodwater: "#7d1f1d", jungle: "#2e7434", conifer: "#3a5b3c",
   scorched: "#3e3734", basalt: "#323034", lava: "#ff5a1a", cinder: "#5b5352", volcano: "#4a3f3e", lavaisle: "#3a3437",
   mistisle: "#87a884", berg: "#e4f3fa", seabed: "#c4b484", seagrass: "#5c8c68", coral: "#cf7f70", abyss: "#14283b",
-  steps: "#aea08a", trail: "#9c8462"
+  steps: "#aea08a", trail: "#9c8462", hedge: "#2f5a26"
 };
 export const PALETTE = TYPES.map(n => parseInt(COLORS[n].slice(1), 16));
 

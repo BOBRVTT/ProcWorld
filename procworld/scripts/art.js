@@ -36,7 +36,7 @@ const table = (p, x, y, r = 0.6) => { for (const [i, j] of [[-1, 0], [1, 0], [0,
 // Что лежит «под» клеткой: одиночные пятна сглаживаются, под постройками — трава
 const PRIO = [T.forest, T.jungle, T.conifer, T.grass, T.meadow, T.garden, T.desert, T.sand, T.dirt, T.mud, T.mire, T.scorched, T.cinder, T.basalt, T.deadwood, T.ash, T.feywood, T.feygrass,
   T.snow, T.ice, T.stone, T.seabed, T.seagrass, T.coral, T.abyss, T.field, T.crop, T.trail, T.steps, T.road, T.plaza, T.lava, T.stream, T.river, T.swampwater, T.bloodwater, T.water, T.berg, T.bridge];
-const UNDER = { wall: "grass", door: "grass", floor: "grass", floor2: "grass", fence: "field", stall: "plaza", well: "plaza", tent: "dirt", hay: "dirt", fire: "dirt", ruin: "dirt", altar: "dirt", dfloor: "dirt", grave: "ash", bones: "ash", soulfire: "ash", giantcap: "feygrass", crystal: "feygrass", rubble: "dirt" };
+const UNDER = { wall: "grass", door: "grass", floor: "grass", floor2: "grass", fence: "field", stall: "plaza", well: "plaza", tent: "dirt", hay: "dirt", fire: "dirt", ruin: "dirt", altar: "dirt", dfloor: "dirt", grave: "ash", bones: "ash", soulfire: "ash", giantcap: "feygrass", crystal: "feygrass", rubble: "dirt", hedge: "grass" };
 const SPECK = new Set([T.grass, T.dirt, T.meadow, T.garden, T.desert, T.sand, T.forest, T.snow, T.ash, T.deadwood, T.feygrass, T.feywood,
   T.mud, T.mire, T.jungle, T.conifer, T.scorched, T.cinder, T.basalt]);
 function vis(m, x, y) {
@@ -283,6 +283,13 @@ function object(m, p, x, y, ox, oy, seed, wallOut) {
     wallOut.p(IRON, poly(0.16)); p.p(WALL, poly(0.01));
     if (![[-1, -1], [1, -1], [1, 1], [-1, 1]].some(([sx, sy]) => !W(sx, 0) && !W(0, sy))) // зубцы по краю, кроме скошенных углов
       for (const [i, j] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) if (!W(i, j)) p.r(MERLON, ...(j ? [x + 0.22, j < 0 ? y + 0.1 : y + 0.54, 0.56, 0.36] : [i < 0 ? x + 0.1 : x + 0.54, y + 0.22, 0.36, 0.56]));
+  } else if (t === T.hedge) { // 0.48: живая изгородь — плотные кусты, сливающиеся с соседними
+    const H = (i, j) => is(i, j, T.hedge), e = 0.04;
+    const x0 = H(-1, 0) ? x - e : x + 0.08, x1 = H(1, 0) ? x + 1 + e : x + 0.92, y0 = H(0, -1) ? y - e : y + 0.08, y1 = H(0, 1) ? y + 1 + e : y + 0.92;
+    if (!H(1, 0) || !H(0, 1)) p.r(0x000000, x0 + 0.12, y0 + 0.12, x1 - x0, y1 - y0, 0.22);
+    p.r(0x24461d, x0, y0, x1 - x0, y1 - y0);
+    for (let k = 0; k < 5; k++) { const u = hash(ox + x, oy + y, seed + 77 + k), v = hash(oy + y, ox + x, seed + 91 + k); p.c(k % 2 ? 0x3d7030 : 0x34622a, x + 0.2 + u * 0.6, y + 0.2 + v * 0.6, 0.26 + u * 0.1); }
+    p.c(0x5a9444, x + 0.35 + h * 0.3, y + 0.32, 0.12, 0.8);
   } else if (t === T.fence) { // забор и частокол (0.46): связи во все стороны, включая диагонали
     const pal = m.palisade?.has(y * m.N + x), F = (i, j) => is(i, j, T.fence), ln = (i, j, w, c) => { const l = Math.hypot(i, j), nx = -j / l * w, ny = i / l * w; p.p(c, [x + 0.5 + nx, y + 0.5 + ny, x + 0.5 + i + nx, y + 0.5 + j + ny, x + 0.5 + i - nx, y + 0.5 + j - ny, x + 0.5 - nx, y + 0.5 - ny]); };
     for (const [i, j] of [[1, 0], [0, 1]]) if (F(i, j)) ln(i, j, pal ? 0.2 : 0.05, pal ? 0x3b2815 : 0x6b4a2b);
@@ -297,7 +304,7 @@ function object(m, p, x, y, ox, oy, seed, wallOut) {
   else if (t === T.fire) { blob(p, 0xd9462a, x + 0.5, y + 0.5, 0.6, x + y * 3, 9); p.c(0xf6b63c, x + 0.5, y + 0.55, 0.26); }
   else if (t === T.altar) { p.r(0x6d6d78, x, y, 1, 1); p.r(0xd6d6e0, x + 0.1, y + 0.1, 0.8, 0.8); if (h < 0.4) p.c(0xffd86a, x + 0.5, y + 0.5, 0.13); }
   else if (t === T.water && [[-1, -1], [1, 1], [1, 0], [0, 1]].some(([i, j]) => is(i, j, T.well)) && ((is(-1, 0, T.water) || is(0, -1, T.water)) || ![[1, 0], [-1, 0], [0, 1], [0, -1]].every(([i, j]) => is(i, j, T.well) || is(i, j, T.water)))) return; // колодец или фонтан рисует его первая клетка воды (0.46: был фонтан в фонтане)
-  else if (t === T.water && m.v5 && (m.wealth ?? 4) >= 6 && [[-1, -1], [1, 1], [1, 0], [0, 1]].some(([i, j]) => is(i, j, T.well))) { const big = is(1, 0, T.water) && is(0, 1, T.water); fountain(p, x + (big ? 1 : 0.5), y + (big ? 1 : 0.5), big ? 1.3 : 1, hash(x, y, 4041)); }
+  else if (t === T.water && m.v5 && ((m.wealth ?? 4) >= 6 || m.fountains?.has(y * m.N + x)) && [[-1, -1], [1, 1], [1, 0], [0, 1]].some(([i, j]) => is(i, j, T.well))) { const big = is(1, 0, T.water) && is(0, 1, T.water); fountain(p, x + (big ? 1 : 0.5), y + (big ? 1 : 0.5), big ? 1.3 : 1, hash(x, y, 4041)); }
   else if (t === T.water && [[-1, -1], [1, 1], [1, 0], [0, 1]].some(([i, j]) => is(i, j, T.well))) { p.c(0x4a4a50, x + 0.5, y + 0.5, 1.3); p.c(0xa9a9b0, x + 0.5, y + 0.5, 1.1); p.c(0x3b78b5, x + 0.5, y + 0.5, 0.75); p.r(0x5e3f22, x - 0.7, y + 0.43, 2.4, 0.14); }
   else if (t === T.bridge) {
     if (m._bridgeCells?.has(y * m.N + x) || m._ropeCells?.has(y * m.N + x) || m._deckDrop?.has(y * m.N + x) || m._dryBridge?.has(y * m.N + x)) return; // мост рисует земля (как тропинку), верёвочный — rope6
@@ -568,7 +575,7 @@ function turret(o, d, t, [x, y], dirs) {
 const SIGN = { tavern: ["Таверна «Пьяный вепрь»", "Таверна «Три кружки»", "Таверна «Хромой гусь»", "Таверна «Тихая гавань»"], temple: ["Храм"], forge: ["Кузница"], barracks: ["Казармы"], keep: ["Замок"], mill: ["Мельница"] };
 
 // Название заведения (таверна, храм, кузница…) — на вывеске или на крыше
-export function signName(b, seed) { const names = SIGN[b.role]; return names ? names[hash(b.x, b.y, seed) * names.length | 0] : null; }
+export function signName(b, seed) { if (b.pid >= 0) return null; const names = SIGN[b.role]; return names ? names[hash(b.x, b.y, seed) * names.length | 0] : null; }
 export function paintChunk(m, { x0, y0, x1, y1, size, seed, ox, oy }) {
   const g = pen(size), k = pen(size), o = pen(size), d = pen(size), f = pen(size), t = pen(size), labels = [], rim = [];
   const here = (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1;
@@ -645,7 +652,7 @@ export function paintChunk(m, { x0, y0, x1, y1, size, seed, ox, oy }) {
     for (const s of m.siege ?? []) if (here(s.x, s.y)) drawSiege(d, t, s);
     for (const p of m.pillars ?? []) if (here(p[0], p[1])) pillar(t, p);
     for (const p of m.lighthouses ?? []) if (here(p[0], p[1])) lighthouse(o, t, p);
-    for (const p of m.props ?? []) if (here(p[0], p[1])) prop(d, t, p);
+    for (const p of m.props ?? []) if (here(Math.floor(p[0]), Math.floor(p[1]))) prop(d, t, p, p);
     for (const p of m.nets ?? []) if (here(p[0], p[1])) prop(d, t, [p[0], p[1], "net"]);
     for (const b of m.stilts ?? []) if (here(b.x, b.y)) stilts6(o, b);
     for (const b of m.bergs ?? []) if (here(b.x, b.y)) berg6(o, d, t, b);

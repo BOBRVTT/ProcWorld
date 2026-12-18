@@ -4,17 +4,21 @@ import { T } from "./gen.js";
 import { seeded, pick, between } from "./rng.js";
 import { ringWall } from "./walls.js";
 import { castle } from "./features.js";
+import { houseDims } from "./local.js";
+import { greens } from "./parks.js";
 const TAU = Math.PI * 2;
 const line = ([x1, y1], [x2, y2], fn) => { const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1)) || 1; for (let i = 0; i <= n; i++) fn(Math.round(x1 + (x2 - x1) * i / n), Math.round(y1 + (y2 - y1) * i / n)); };
 const disk = (m, x, y, r, t, mark = true) => { for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (i * i + j * j <= r * r) m.put(x + i, y + j, t, mark); };
 const faceTo = (x, y, cx, cy) => Math.abs(x - cx) > Math.abs(y - cy) ? (x > cx ? "W" : "E") : (y > cy ? "N" : "S");
-function house(m, x, y, w, h, cx, cy, role = "house", margin = 1, floor = T.floor) {
-  return m.canBuild(x, y, w, h, margin) ? m.building(x, y, w, h, { face: faceTo(x, y, cx, cy), role, floor }) : null;
+function house(m, x, y, w, h, cx, cy, role = "house", margin = 1, floor = T.floor, manor = false) {
+  return m.canBuild(x, y, w, h, margin) ? m.building(x, y, w, h, { face: faceTo(x, y, cx, cy), role, floor, manor }) : null;
 }
 // Особые здания: ищем свободное место на расстоянии r0..r1 от центра
 function specials(m, rand, list, cx, cy, r0, r1) {
-  for (const [kind, w, h, job] of list) for (let n = 0; n < 500; n++) {
+  for (const [kind, w0, h0, job] of list) for (let n = 0; n < 500; n++) {
     const a = rand() * TAU, d = r0 + rand() * (r1 - r0);
+    let w = w0, h = h0;
+    if (kind === "temple" && m.fx >= 5) { const tx = Math.round(cx + Math.cos(a) * d), ty = Math.round(cy + Math.sin(a) * d), f = faceTo(tx, ty, cx, cy), lo = Math.min(w0, h0), hi = Math.max(w0, h0) + 2; [w, h] = f === "E" || f === "W" ? [hi, lo] : [lo, hi]; } // 0.48: неф вдоль оси
     const x = Math.round(cx + Math.cos(a) * d - w / 2), y = Math.round(cy + Math.sin(a) * d - h / 2);
     if (!house(m, x, y, w, h, cx, cy, kind, 1, kind === "temple" ? T.floor2 : T.floor)) continue;
     m.places[kind] = [x + (w >> 1), y + (h >> 1)];
@@ -71,9 +75,11 @@ export function buildOvalCity(m, rand, style) {
   disk(m, ax, ay, 13, T.sand);
   ringWall(m, { cx: ax, cy: ay, K: 16, radius: () => 12.6, gates: [Math.atan2(mid - ay, mid - ax)], gateHalf: 5, towerAt: () => false, isWet: () => false });
   specials(m, rand, [["temple", 12, 15, "priest"], ["tavern", 12, 9, "tavern"], ["forge", 9, 8, "smith"], ["barracks", 15, 8, "guard"]], mid, mid, 25, B - 15);
+  greens(m, mid, mid, 30, B - 25, "city"); // 0.48
   for (let n = 0, count = 0; n < 9000 && count < 370; n++) {
     const a = rand() * TAU, [x, y] = pt(a, Math.sqrt(rand()) * (radius(a) - 9));
-    const b = house(m, x, y, between(rand, 8, 11), between(rand, 6, 7), mid, mid);
+    const hd = houseDims(m, rand, between(rand, 8, 11), between(rand, 6, 7));
+    const b = house(m, x, y, hd.w, hd.h, mid, mid, "house", 1, T.floor, !!hd.manor);
     if (b) { count++; m.npc.push({ role: "folk", x: b.out[0], y: b.out[1] }); }
   }
   const [sx, sy] = pt(gates[0], radius(gates[0]) + 20);
@@ -113,14 +119,16 @@ export function buildNewVillage(m, rand, style) {
   if (style === "ring") disk(m, cx + 8, cy, 6, T.water);
   m.fill(cx - 1, cy - 1, 3, 3, T.well); m.put(cx, cy, T.water, true); m.places.well = [cx, cy];
   specials(m, rand, [["tavern", 18, 10, "tavern"], ["temple", 9, 8, "priest"], ["forge", 9, 7, "smith"]], cx, cy, 22, 55);
+  greens(m, cx, cy, 20, 60, "village"); // 0.48
   const target = between(rand, 18, 30);
   for (let n = 0, count = 0; n < 1500 && count < target; n++) {
     const [x, y] = [cx + between(rand, -75, 70), cy + between(rand, -75, 70)];
     if (style === "ring" && Math.hypot(x - cx, y - cy) > 60) continue;
-    const b = house(m, x, y, between(rand, 8, 11), between(rand, 6, 8), cx, cy, "house", 3);
+    const hd = houseDims(m, rand, between(rand, 8, 11), between(rand, 6, 8));
+    const b = house(m, x, y, hd.w, hd.h, cx, cy, "house", 3, T.floor, !!hd.manor);
     if (!b) continue;
     count++; m.npc.push({ role: "folk", x: b.out[0], y: b.out[1] });
-    if (rand() < 0.45) for (let i = -2; i < b.w + 2; i++) { // каменная оградка позади дома
+    if (rand() < 0.45 && !b.ann) for (let i = -2; i < b.w + 2; i++) { // каменная оградка позади дома (0.48: не у домов с пристройками)
       const fy = b.face === "N" ? b.y + b.h + 1 : b.y - 2;
       if (m.free(b.x + i, fy)) m.put(b.x + i, fy, T.stone, true);
     }

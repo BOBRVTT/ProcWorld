@@ -13,6 +13,8 @@ import { crowd } from "./spawns.js";
 import { terrain6, wild6, settle6, cliffWalls, CAVE_GROUPS } from "./biomes.js";
 import { straightenBridges } from "./bridges.js";
 import { seaLife } from "./ships.js";
+import { greens, markets5, roadsideMarket, hedgeWalls } from "./parks.js";
+import { wildExtras5 } from "./caves.js";
 
 export const CELLS = 500;
 const BUILDABLE = new Set([T.grass, T.forest, T.dirt, T.desert, T.sand, T.meadow, T.garden, T.snow, T.ash, T.deadwood, T.feygrass, T.feywood,
@@ -65,7 +67,7 @@ export class LocalMap {
   wall(x1, y1, x2, y2, door = 0) { const w = { c: [x1, y1, x2, y2], door }; this.walls.push(w); return w; }
 
   // Здание с контуром, полом, дверью с нужной стороны и настоящими стенами.
-  building(x, y, w, h, { face = "S", floor = T.floor, role = null } = {}) {
+  building(x, y, w, h, { face = "S", floor = T.floor, role = null, manor = false } = {}) {
     this.fill(x, y, w, h, T.wall);
     this.fill(x + 1, y + 1, w - 2, h - 2, floor);
     const horizontal = face === "N" || face === "S";
@@ -89,11 +91,90 @@ export class LocalMap {
       }
     }
     const b = { x, y, w, h, door, out, face, role };
+    if (manor) b.manor = true;
     this.houses++;
     this.blds.push(b);
     if (role === "house") partition(this, b); // 2–3 комнаты
     if (this.winOn && role && role !== "keep" && role !== "mill") this.windows_(b);
+    if (role === "house" && this.fx >= 5 && !this._noWings) this.wings(b); // 0.48: дома не коробки — пристройки, крылья
+    if (role === "temple" && this.fx >= 5 && !this._noWings) this.templeWings(b); // 0.48: храм крестом — трансепт и апсида
     return b;
+  }
+  // 0.48: пристройка к зданию main со стороны side ("N","S","W","E"): общая стена, дверь внутрь. off — сдвиг вдоль стороны, len — длина, depth — вынос.
+  annex(main, side, off, len, depth, role = "annex") {
+    const horiz = side === "N" || side === "S", sideLen = horiz ? main.w : main.h;
+    if (off < 1 || off + len > sideLen - 1 || len < 4 || depth < 3) return null;
+    const x = horiz ? main.x + off : side === "W" ? main.x - depth : main.x + main.w;
+    const y = !horiz ? main.y + off : side === "N" ? main.y - depth : main.y + main.h;
+    const w = horiz ? len : depth, h = horiz ? depth : len;
+    if (!this.inb(x - 1, y - 1) || !this.inb(x + w, y + h)) return null;
+    for (let j = y - 1; j <= y + h; j++) for (let i = x - 1; i <= x + w; i++) { // площадка свободна, вокруг — клетка просвета (кроме стороны примыкания)
+      const inside = i >= x && i < x + w && j >= y && j < y + h;
+      const contact = side === "N" ? j === y + h : side === "S" ? j === y - 1 : side === "W" ? i === x + w : i === x - 1;
+      if (contact && !inside) continue;
+      if (this.occ[j * this.N + i] || this.cliffMask?.[j * this.N + i]) return null;
+      if (inside && !BUILDABLE.has(this.g[j * this.N + i]) && !this.buildExtra?.has(this.g[j * this.N + i])) return null;
+    }
+    const line = side === "N" ? main.y : side === "S" ? main.y + main.h : side === "W" ? main.x : main.x + main.w; // общая линия стен
+    const md = horiz ? main.door[0] : main.door[1];
+    const dd = (horiz ? x : y) + 1 + Math.floor((len - 2) / 2);
+    if (main.face === side && Math.abs(dd - md) < 2) return null; // не на месте главной двери
+    const face = { N: "S", S: "N", W: "E", E: "W" }[side];
+    const wn = this.walls.length;
+    const a = this.building(x, y, w, h, { face, role, floor: main.floor ?? T.floor });
+    a.pid = this.blds.indexOf(main); (main.ann ??= []).push(this.blds.length - 1);
+    const onLine = wl => horiz ? wl.c[1] === line && wl.c[3] === line : wl.c[0] === line && wl.c[2] === line;
+    const lo = horiz ? x : y, hi = lo + len;
+    // стены пристройки на общей линии дублируют стену дома — оставляем только её дверь
+    for (let k = this.walls.length - 1; k >= wn; k--) { const wl = this.walls[k]; if (onLine(wl) && !wl.door) this.walls.splice(k, 1); }
+    // стена дома: окна под пристройкой закрываем, на месте двери пристройки — проём
+    for (let k = wn - 1; k >= 0; k--) {
+      const wl = this.walls[k]; if (!onLine(wl) || wl.door) continue;
+      const a0 = horiz ? wl.c[0] : wl.c[1], a1 = horiz ? wl.c[2] : wl.c[3];
+      if (a1 <= lo || a0 >= hi) continue;
+      if (wl.window) { wl.window = false; const cx = horiz ? a0 : (side === "W" ? line : line - 1), cy = horiz ? (side === "N" ? line : line - 1) : a0; this.windows.delete(cy * this.N + cx); }
+      if (a0 <= dd && a1 >= dd + 1) {
+        const parts = [];
+        if (a0 < dd) parts.push({ ...wl, c: horiz ? [a0, line, dd, line] : [line, a0, line, dd] });
+        if (a1 > dd + 1) parts.push({ ...wl, c: horiz ? [dd + 1, line, a1, line] : [line, dd + 1, line, a1] });
+        this.walls.splice(k, 1, ...parts);
+      }
+    }
+    for (const c of [a.door, a.out]) this.put(c[0], c[1], T.door, true);
+    // окна пристройки на общей стене не нужны
+    for (let i = 0; i < len; i++) { const cx = horiz ? lo + i : (side === "W" ? line - 1 : line), cy = horiz ? (side === "N" ? line - 1 : line) : lo + i; this.windows.delete(cy * this.N + cx); }
+    return a;
+  }
+  templeWings(b) {
+    this._noWings = true;
+    try {
+      const horiz = b.face === "N" || b.face === "S", back = { S: "N", N: "S", E: "W", W: "E" }[b.face];
+      const L = horiz ? b.h : b.w, S = horiz ? b.w : b.h; // L — вдоль оси от двери к алтарю
+      const len = Math.max(4, Math.min(6, L - 5)), depth = S >= 10 ? 4 : 3;
+      const farOff = b.face === "S" || b.face === "E" ? 2 : L - 2 - len; // у дальнего (алтарного) конца
+      for (const side of horiz ? ["W", "E"] : ["N", "S"]) { const a = this.annex(b, side, farOff, len, depth, "temple"); if (a) a.side = side; }
+      const al = Math.max(4, Math.min(S - 4, 6)), a = this.annex(b, back, (S - al) >> 1, al, 3, "temple"); if (a) a.side = back;
+    } finally { this._noWings = false; }
+  }
+  // Пристройки по размеру дома: хижина — навес-сарай, дом — пристройка (Г), большой дом — одно-два крыла (Г, Т, П)
+  wings(b) {
+    const r = seeded(b.x, b.y, this.seed + 4848), area = b.w * b.h, back = { S: "N", N: "S", E: "W", W: "E" }[b.face];
+    const sides = [back, ...(b.face === "N" || b.face === "S" ? ["W", "E"] : ["N", "S"])];
+    const want = b.manor ? 3 : area >= 70 ? (r() < 0.45 ? 2 : 1) : area >= 40 ? (r() < 0.6 ? 1 : 0) : (r() < 0.35 ? 1 : 0);
+    this._noWings = true;
+    try {
+      let made = 0;
+      for (let t = 0; t < 8 && made < want; t++) {
+        const side = b.manor ? sides[made % 3] : sides[(r() * sides.length) | 0], sl = side === "N" || side === "S" ? b.w : b.h;
+        if ((b.ann ?? []).some(k => this.blds[k]?.side === side)) continue;
+        const small = area < 40;
+        const len = Math.min(sl - 2, small ? 4 + (r() * 2 | 0) : b.manor ? sl - 2 : 4 + (r() * Math.max(1, sl - 5) | 0));
+        const depth = small ? 3 : b.manor ? 6 + (r() * 3 | 0) : 4 + (r() * 3 | 0);
+        const off = b.manor ? 1 : 1 + (r() * Math.max(1, sl - 1 - len) | 0);
+        const a = this.annex(b, side, off, len, depth);
+        if (a) { a.side = side; made++; }
+      }
+    } finally { this._noWings = false; }
   }
   // Окна: отрезки стены, через которые нельзя пройти, но видно и проходит свет. В углах, у двери и у перегородок их нет.
   windows_(b) {
@@ -139,6 +220,16 @@ export class LocalMap {
       for (const k of [r >> 1, r]) if (WATERISH.has(this.at(x + dx * k, y + dy * k))) return true;
     return false;
   }
+}
+
+// 0.48 (fx ≥ 5): размеры жилья — хижина, дом, большой дом, усадьба (старые карты — прежние размеры)
+export function houseDims(m, rand, w, h) {
+  if (!(m.fx >= 5)) return { w, h };
+  const r = rand(), rich = (m.wealth ?? 4) / 7;
+  if (r < 0.24 - rich * 0.1) return { w: between(rand, 6, 7), h: 5 };                       // хижина
+  if (r < 0.74) return { w, h };                                                             // дом
+  if (r < 0.95 - rich * 0.04) return { w: between(rand, 11, 13), h: between(rand, 8, 9) };  // большой дом
+  return { w: between(rand, 14, 16), h: between(rand, 9, 10), manor: true };                // усадьба
 }
 
 // Улица (прямая или с изгибом)
@@ -378,13 +469,15 @@ function buildVillage(m, rand) {
     if (!inn) { const tw = 11, td = 8; inn = place(st, side, s, tw, td, { role: "tavern" }); if (inn) { m.places.tavern = [inn.x + 5, inn.y + 4]; m.npc.push({ role: "folk", job: "tavern", x: inn.x + 4, y: inn.y + 4 }, { role: "folk", job: "cook", x: inn.x + 7, y: inn.y + 4 }); continue; } }
     if (!chapel) { chapel = place(st, side, s, 7, 6, { role: "temple", floor: T.floor2 }); if (chapel) { m.places.temple = [chapel.x + 3, chapel.y + 3]; m.npc.push({ role: "priest", job: rand() < 0.5 ? "volkhv" : "priest", x: chapel.x + 3, y: chapel.y + 3 }); } }
   }
+  greens(m, cx, cy, 16, 60, "village"); // 0.48
   // дома вдоль главной улицы и переулка
   const target = between(rand, 15, 22);
   for (const st of [main, cross]) for (const side of [-1, 1]) {
     for (let s = st === cross ? mid - 70 : 6; s < (st === cross ? mid + 70 : N - 14);) {
-      const w = between(rand, 8, 11), depth = between(rand, 6, 7);
+      let w = between(rand, 8, 11), depth = between(rand, 6, 7), manor = false;
+      if (m.fx >= 5) ({ w, h: depth, manor = false } = houseDims(m, rand, w, depth));
       if (m.houses < target + 2 && rand() > 0.15) {
-        const hb = place(st, side, s, w, depth, { role: "house" });
+        const hb = place(st, side, s, w, depth, { role: "house", manor });
         if (hb) { m.npc.push({ role: "folk", x: hb.out[0], y: hb.out[1] }); if (rand() < 0.5) fillGarden(m, hb, rand); }
       }
       s += w + between(rand, 1, 4);
@@ -552,6 +645,7 @@ export function buildLocal({ seed, col, row, wx, wy, kind, N = CELLS, layout = 1
       const base = { none: 0, rare: 0.5, normal: 1, many: 2, huge: 3 }[struct] ?? 1;
       const count = Math.round((rand() < 0.3 ? 0 : rand() < 0.6 ? 1 : 2) * base + (base > 1 ? rand() : 0));
       if (!(b2 && wild6(m, seeded(col, row, seed + 77), ctx6, count))) wildStructures5(m, rand, hex.own, count);
+      if (m.fx >= 5 && own !== "water" && base > 0) wildExtras5(m, seeded(col, row, seed + 5170), { count: base, own }); // 0.48: стоянки, хутора, пещеры
     } else wildStructures(m, rand);
   }
   if (b2 && (kind === "city" || kind === "village")) settle6(m, seeded(col, row, seed + 73), ctx6); // сгоревшие дома, дома на сваях
@@ -564,6 +658,12 @@ export function buildLocal({ seed, col, row, wx, wy, kind, N = CELLS, layout = 1
   if (v5 && !dead) connectDoors(m); // каждая дорога и тропинка ведёт ко входу, а не в стену
   if (v5 && siege && kind === "city" && !ruined && !dead) siegeEngines(m, seeded(col, row, seed + 61));
   if (m.fx) straightenBridges(m); // дорога вдоль реки — по берегу, а не длинным мостом по воде
+  if (m.fx >= 5 && settled && !ruined && !dead) { // 0.48: рынки с навесами, придорожный торжок
+    const r5 = seeded(col, row, seed + 5150);
+    if (kind === "city") markets5(m, r5);
+    if (kind === "city" || r5() < 0.5) roadsideMarket(m, r5, mid, mid, kind === "city" ? Math.min(mid - 45, m.cityBounds ? (m.cityBounds[1] - mid) + 18 : 150) : 62);
+  }
+  if (m.fx >= 5) hedgeWalls(m); // живая изгородь — непроходима и непрозрачна
   if (!m.start) m.start = m.nearestLand(mid, kind === "dungeon" ? mid + 8 : mid);
   if (settled && m.fx >= 3 && BARREN.has(own)) barrenTown(m); // 0.46: в пустыне, снегах, у вулканов в городе нет травы, садов и полей
   if (settled && !ruined && !dead) crowd(m, seed); // жители у домов, на рынке и на полях

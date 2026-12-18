@@ -4,6 +4,7 @@
 import { T, hash, decor5, D5 } from "./gen.js";
 import { SHIPS } from "./features.js";
 import { nature6, prop6, calmAt, crack } from "./art6.js";
+import { prop8 } from "./art8.js";
 
 const shade = (c, f) => { const k = v => Math.min(255, v * f) | 0; return (k(c >> 16 & 255) << 16) | (k(c >> 8 & 255) << 8) | k(c & 255); };
 const blob = (p, c, x, y, r, seed, n = 12, a = 1, sq = 1) => {
@@ -233,7 +234,8 @@ export function lighthouse(o, t, [x, y]) {
   t.c(0xffd86a, x + 0.5, y + 0.5, 3.2, 0.12); t.c(0xf3ecd8, x + 0.5, y + 0.5, 1.2); t.c(0x8b2f2f, x + 0.5, y + 0.5, 0.9); t.c(0xf3ecd8, x + 0.5, y + 0.5, 0.55); t.c(0xffe9a0, x + 0.5, y + 0.5, 0.3);
 }
 export function pillar(t, [x, y, c]) { t.c(0x000000, x + 0.12, y + 0.15, 0.42, 0.25); t.c(shade(c, 0.75), x, y, 0.42); t.c(c, x - 0.04, y - 0.04, 0.32); }
-export function prop(d, t, [x, y, kind]) {
+export function prop(d, t, [x, y, kind], full) {
+  if (full && prop8(d, t, full)) return; // 0.48: навесы рынков, сады, стоянки
   if (kind === "logs" || kind === "beams") for (let i = 0; i < 3; i++) { d.r(0x5e3f22, x, y + i * 0.3, 2, 0.26); d.c(0xb99566, x + 2, y + i * 0.3 + 0.13, 0.13); }
   else if (kind === "stumps") for (let i = 0; i < 3; i++) { d.c(0x5e3f22, x + i * 0.8, y + (i % 2) * 0.5, 0.3); d.c(0xb99566, x + i * 0.8, y + (i % 2) * 0.5, 0.22); }
   else if (kind === "rack") { d.r(0x3b2815, x, y, 2, 0.12); for (let i = 0; i < 3; i++) d.r(0x8a5c32, x + 0.2 + i * 0.6, y + 0.12, 0.3, 0.6); }

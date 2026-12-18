@@ -14,6 +14,7 @@ const PALETTE = {
 };
 // Материал крыши: по богатству, биому и назначению здания
 export function roofKind(b, m) {
+  if (b.pid >= 0 && m.blds?.[b.pid]) b = m.blds[b.pid]; // 0.48: у пристройки та же кровля, что у дома
   if (b.castle || b.role === "keep") return "stone";
   const g = m.biome5 ?? m.biome, w = m.wealth ?? (m.kind === "city" ? 4 : 3);
   const mat = houseMat(b, m); // 0.45: крыша по материалу дома
@@ -59,6 +60,24 @@ export function roofOps(b, m, size) {
   return ops;
 }
 
+// 0.48: «крыша» пещеры — травянистый холм над гротом, с камнями по краю и тёмным устьем
+export function caveRoofOps(c, m, size) {
+  const ops = [], N = m.N, base = m.base ?? 2, set = new Set(c.cells);
+  const pal = m.snowy ? [0xe8eef2, 0xd8e0e6, 0xc6d0d8] : base === 6 /* desert */ || m.underT === 6 ? [0xc9a86a, 0xb8975a, 0xa8874a] : [0x4d7a3a, 0x568a40, 0x3f6a30];
+  const R = (color, v, a = 1) => ops.push(["r", color, a, v]), C = (color, v, a = 1) => ops.push(["c", color, a, v]);
+  for (const q of c.cells) { const x = q % N, y = q / N | 0; R(0x000000, [(x + 0.25) * size, (y + 0.25) * size, size, size], 0.18); }
+  for (const q of c.cells) { const x = q % N, y = q / N | 0, h = ((x * 73856093) ^ (y * 19349663)) >>> 0; R(pal[h % 3], [x * size - 0.5, y * size - 0.5, size + 1, size + 1]); }
+  for (const q of c.cells) {
+    const x = q % N, y = q / N | 0, h = ((x * 83492791) ^ (y * 2654435761)) >>> 0;
+    const edge = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => !set.has((y + j) * N + x + i));
+    if (edge && h % 3 === 0) { C(0x5f5c58, [(x + 0.5) * size, (y + 0.5) * size, size * 0.45]); C(0x8d8a84, [(x + 0.42) * size, (y + 0.42) * size, size * 0.28]); }
+    else if (!edge && h % 11 === 0) { C(0x2f5a26, [(x + 0.5) * size, (y + 0.5) * size, size * 0.6]); C(0x3d7030, [(x + 0.4) * size, (y + 0.4) * size, size * 0.35]); }
+  }
+  const [mx, my] = c.mouth; // устье
+  C(0x5f5c58, [(mx + 1 + c.dir[0] * 0.2) * size, (my + 1 + c.dir[1] * 0.2) * size, size * 1.5]); C(0x111111, [(mx + 1) * size, (my + 1) * size, size * 1.1]);
+  return ops;
+}
+
 // Окна здания (клетки стен с окнами) — для полупрозрачности рядом с окном
 function windowsOf(b, m) {
   const out = [];
@@ -87,6 +106,10 @@ export class Roofs {
       this.root.addChild(g);
       return { b, g, win: windowsOf(b, model), want: 1 };
     });
+    for (const c of model.caves5 ?? []) { // 0.48: пещеры в холмах
+      const g = new PIXI.Container(), roof = new PIXI.Graphics(); draw(roof, caveRoofOps(c, model, s)); g.addChild(roof); this.root.addChild(g);
+      this.items.push({ b: c, g, win: [], want: 1, cave: new Set(c.floor) });
+    }
     this.last = 0;
     this.tick = () => { try { this.update(); } catch (err) { report("Крыши", err, { quiet: true }); this.detach(); } };
   }
@@ -111,8 +134,10 @@ export class Roofs {
     this.last = now;
     const eyes = this.viewers(), base = game.user.isGM ? 0.35 : 1, win = (Number(game.settings.get(ID, "windowRange")) || 10) / (this.scene.grid.distance || 5) + 0.5;
     for (const it of this.items) {
-      const { b } = it;
-      const inside = eyes.some(e => e.x > b.x && e.x < b.x + b.w && e.y > b.y && e.y < b.y + b.h);
+      if (it.cave) { const N = this.m.N, inC = eyes.some(e => it.cave.has(Math.floor(e.y) * N + Math.floor(e.x))); it.want = inC ? 0 : base; continue; }
+      const { b } = it, root = b.pid >= 0 ? this.m.blds[b.pid] ?? b : b; // 0.48: дом с пристройками — одна крыша для глаз
+      const group = [root, ...(root.ann ?? []).map(k => this.m.blds[k]).filter(Boolean)];
+      const inside = eyes.some(e => group.some(q => e.x > q.x && e.x < q.x + q.w && e.y > q.y && e.y < q.y + q.h));
       const nearWin = !inside && it.win.some(([wx, wy]) => eyes.some(e => Math.hypot(e.x - wx, e.y - wy) <= win));
       it.want = inside ? 0 : nearWin ? Math.min(base, 0.45) : base;
     }
