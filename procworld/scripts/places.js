@@ -4,7 +4,7 @@ import { T } from "./gen.js";
 import { seeded, pick, between } from "./rng.js";
 import { ringWall } from "./walls.js";
 import { castle } from "./features.js";
-import { houseDims } from "./local.js";
+import { houseDims, cityR, villageF } from "./local.js";
 import { greens } from "./parks.js";
 const TAU = Math.PI * 2;
 const line = ([x1, y1], [x2, y2], fn) => { const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1)) || 1; for (let i = 0; i <= n; i++) fn(Math.round(x1 + (x2 - x1) * i / n), Math.round(y1 + (y2 - y1) * i / n)); };
@@ -28,7 +28,12 @@ function specials(m, rand, list, cx, cy, r0, r1) {
 }
 
 export function buildOvalCity(m, rand, style) {
-  const N = m.N, mid = N >> 1, R = between(rand, 105, 118), A = R * 1.2, B = R * 0.87;
+  const N = m.N, mid = N >> 1, fx6 = m.fx >= 6;
+  let R = between(rand, 105, 118), A = R * 1.2, B = R * 0.87;
+  if (fx6) { // 0.49: размер и вытянутость — свои у каждого города, овал со рвом целиком на карте
+    const ka = 1.05 + rand() * 0.35, kb = 0.72 + rand() * 0.2;
+    R = Math.max(40, Math.min(cityR(m), Math.floor((mid - 22) / ka))); A = R * ka; B = R * kb;
+  }
   const rot = rand() * TAU, c = Math.cos(rot), s = Math.sin(rot), canals = style === "daboha";
   const radius = a => A * B / Math.hypot(B * Math.cos(a - rot), A * Math.sin(a - rot));
   const pt = (a, r) => [Math.round(mid + Math.cos(a) * r), Math.round(mid + Math.sin(a) * r)];
@@ -60,7 +65,7 @@ export function buildOvalCity(m, rand, style) {
   }
   // замок: среди лавовых скал или на острове в центре
   const [kx, ky] = canals ? [mid, mid] : local(R * 0.55, 0);
-  disk(m, kx, ky, canals ? 18 : 34, canals ? T.plaza : T.stone);
+  disk(m, kx, ky, canals ? 18 : fx6 ? Math.max(20, Math.min(34, Math.round(B * 0.4))) : 34, canals ? T.plaza : T.stone);
   if (!canals) { // потоки лавы
     disk(m, kx, ky - 22, 7, T.fire);
     line([kx, ky - 22], local(R * 1.5, -R * 0.3), (x, y) => { for (let i = -1; i <= 1; i++) if (m.at(x + i, y) !== T.road) m.put(x + i, y, T.fire, true); else m.put(x + i, y, T.bridge, true); });
@@ -75,8 +80,9 @@ export function buildOvalCity(m, rand, style) {
   disk(m, ax, ay, 13, T.sand);
   ringWall(m, { cx: ax, cy: ay, K: 16, radius: () => 12.6, gates: [Math.atan2(mid - ay, mid - ax)], gateHalf: 5, towerAt: () => false, isWet: () => false });
   specials(m, rand, [["temple", 12, 15, "priest"], ["tavern", 12, 9, "tavern"], ["forge", 9, 8, "smith"], ["barracks", 15, 8, "guard"]], mid, mid, 25, B - 15);
-  greens(m, mid, mid, 30, B - 25, "city"); // 0.48
-  for (let n = 0, count = 0; n < 9000 && count < 370; n++) {
+  greens(m, mid, mid, 30, B - 25, "city", fx6 ? Math.round(B) : 0); // 0.48
+  const area = fx6 ? Math.min(1.4, A * B / (133 * 97)) : 1;
+  for (let n = 0, count = 0, most = Math.round(370 * area); n < 9000 && count < most; n++) {
     const a = rand() * TAU, [x, y] = pt(a, Math.sqrt(rand()) * (radius(a) - 9));
     const hd = houseDims(m, rand, between(rand, 8, 11), between(rand, 6, 7));
     const b = house(m, x, y, hd.w, hd.h, mid, mid, "house", 1, T.floor, !!hd.manor);
@@ -88,7 +94,7 @@ export function buildOvalCity(m, rand, style) {
 }
 
 export function buildNewVillage(m, rand, style) {
-  const N = m.N, mid = N >> 1, rot = rand() * TAU;
+  const N = m.N, mid = N >> 1, rot = rand() * TAU, F = villageF(m), fs = v => Math.round(v * F); // 0.49: размах деревни по карте
   const at = (a, r) => [Math.round(mid + Math.cos(a) * r), Math.round(mid + Math.sin(a) * r)];
   const path = (a, b, w, wob = 8) => { // извилистая тропа
     let prev = a;
@@ -110,22 +116,22 @@ export function buildNewVillage(m, rand, style) {
   } else {
     for (let k = 0; k < (style === "ring" ? 4 : 5); k++) {
       const a = rot + k * TAU / (style === "ring" ? 4 : 5) + (rand() - 0.5) * 0.4;
-      path(at(a, style === "ring" ? 30 : 12), at(a, N), 4, 9);
+      path(at(a, style === "ring" ? fs(30) : 12), at(a, N), 4, F < 1 ? Math.max(3, fs(9)) : 9);
     }
-    if (style === "ring") for (let i = 0; i < 32; i++) line(at(i / 32 * TAU, 30), at((i + 1) / 32 * TAU, 30), (x, y) => m.brush(x, y, 3));
+    if (style === "ring") for (let i = 0; i < 32; i++) line(at(i / 32 * TAU, fs(30)), at((i + 1) / 32 * TAU, fs(30)), (x, y) => m.brush(x, y, 3));
   }
   const [cx, cy] = style === "river" ? at(rot, -20) : [mid, mid];
-  disk(m, cx, cy, style === "square" ? 16 : style === "ring" ? 18 : 7, style === "ring" ? T.meadow : T.dirt);
-  if (style === "ring") disk(m, cx + 8, cy, 6, T.water);
+  disk(m, cx, cy, style === "square" ? Math.min(16, Math.max(8, fs(16))) : style === "ring" ? Math.min(18, Math.max(10, fs(18))) : 7, style === "ring" ? T.meadow : T.dirt);
+  if (style === "ring") disk(m, cx + 8, cy, F < 0.7 ? 4 : 6, T.water);
   m.fill(cx - 1, cy - 1, 3, 3, T.well); m.put(cx, cy, T.water, true); m.places.well = [cx, cy];
-  specials(m, rand, [["tavern", 18, 10, "tavern"], ["temple", 9, 8, "priest"], ["forge", 9, 7, "smith"]], cx, cy, 22, 55);
-  greens(m, cx, cy, 20, 60, "village"); // 0.48
-  const target = between(rand, 18, 30);
+  specials(m, rand, [["tavern", 18, 10, "tavern"], ["temple", 9, 8, "priest"], ["forge", 9, 7, "smith"]], cx, cy, Math.min(22, fs(22)), Math.max(fs(55), 26));
+  greens(m, cx, cy, Math.min(20, fs(20)), fs(60), "village"); // 0.48
+  const target = m.fx >= 6 ? Math.max(8, Math.round(between(rand, 18, 30) * Math.min(1.5, F * F))) : between(rand, 18, 30);
   for (let n = 0, count = 0; n < 1500 && count < target; n++) {
-    const [x, y] = [cx + between(rand, -75, 70), cy + between(rand, -75, 70)];
-    if (style === "ring" && Math.hypot(x - cx, y - cy) > 60) continue;
+    const [x, y] = [cx + between(rand, -fs(75), fs(70)), cy + between(rand, -fs(75), fs(70))];
+    if (style === "ring" && Math.hypot(x - cx, y - cy) > fs(60)) continue;
     const hd = houseDims(m, rand, between(rand, 8, 11), between(rand, 6, 8));
-    const b = house(m, x, y, hd.w, hd.h, cx, cy, "house", 3, T.floor, !!hd.manor);
+    const b = house(m, x, y, hd.w, hd.h, cx, cy, "house", F < 0.7 ? 2 : 3, T.floor, !!hd.manor);
     if (!b) continue;
     count++; m.npc.push({ role: "folk", x: b.out[0], y: b.out[1] });
     if (rand() < 0.45 && !b.ann) for (let i = -2; i < b.w + 2; i++) { // каменная оградка позади дома (0.48: не у домов с пристройками)
@@ -133,7 +139,7 @@ export function buildNewVillage(m, rand, style) {
       if (m.free(b.x + i, fy)) m.put(b.x + i, fy, T.stone, true);
     }
   }
-  if (style === "ring") for (let i = 0; i < 200; i++) { const [x, y] = at(i / 200 * TAU, 72); if (m.free(x, y)) m.fill(x, y, 2, 2, T.fence); }
+  if (style === "ring") for (let i = 0; i < 200; i++) { const [x, y] = at(i / 200 * TAU, fs(72)); if (m.free(x, y)) m.fill(x, y, 2, 2, T.fence); }
   m.npc.push({ role: "folk", job: "elder", x: cx + 4, y: cy + 3 }, { role: "guard", job: "guard", x: cx + 4, y: cy - 3 });
   m.start = m.nearestLand(cx, cy + 6, t => t === T.road || t === T.dirt || t === T.meadow, 40);
 }

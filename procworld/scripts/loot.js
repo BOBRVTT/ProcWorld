@@ -2,6 +2,7 @@
 // Случайная добыча на спавнящихся существах: люди, монстры, животные. Кладётся в delta токена (у каждого своя).
 import { between, pick } from "./rng.js";
 import { selectedPacks } from "./packs.js";
+import { isDnd, itemIndexFields, priceGp, rarityOf, itemCat, customItem } from "./sys.js";
 const ID = "procworld";
 const GP = { cp: 0.01, sp: 0.1, ep: 0.5, gp: 1, pp: 10 };
 const CLOTHES = /clothes|robe|cloak|одежд|мантия|плащ|костюм|tunic|hat\b/i, POTION = /potion|зель/i, RATION = /ration|паёк|сухпа/i;
@@ -14,9 +15,24 @@ export const resetLoot = () => { cache = null; docs.clear(); };
 async function pools() {
   if (cache) return cache;
   const out = { tool: [], potion: [], clothes: [], any: [], uncommon: [], rare: [], ration: [], weapon: [], ammo: [], armor: [], food: [], goods: [] };
+  const dnd = isDnd(), RE = { POTION, FOOD, AMMO, CLOTHES };
   for (const pack of selectedPacks("Item")) {
-    const index = await pack.getIndex({ fields: ["system.price", "system.rarity", "system.type.value"] });
+    const index = await pack.getIndex({ fields: itemIndexFields() });
     for (const e of index) {
+      if (!dnd) { // 0.49: другие системы (Pathfinder и т.п.) — по своим полям
+        const gp = priceGp(e), rarity = rarityOf(e), item = { pack, id: e._id, name: e.name, gp };
+        if (rarity === "uncommon") { out.uncommon.push(item); continue; }
+        if (rarity === "rare") { out.rare.push(item); continue; }
+        if (rarity) continue;
+        const cat = itemCat(e, RE); if (!cat) continue;
+        if (RATION.test(e.name) && (cat === "food" || cat === "goods")) out.ration.push(item);
+        if (gp <= 0) continue;
+        if (["weapon", "ammo", "armor", "food"].includes(cat)) out[cat].push(item);
+        else if (cat !== "potion") out.goods.push(item);
+        if (cat === "tool") out.tool.push(item); else if (cat === "potion") out.potion.push(item); else if (cat === "clothes") out.clothes.push(item);
+        if (!["weapon", "armor"].includes(cat)) out.any.push(item);
+        continue;
+      }
       const gp = (e.system?.price?.value ?? 0) * (GP[e.system?.price?.denomination] ?? 1), sub = e.system?.type?.value, rarity = e.system?.rarity || "";
       const item = { pack, id: e._id, name: e.name, gp };
       if (rarity === "uncommon") out.uncommon.push(item);
@@ -49,7 +65,9 @@ async function take(item, quantity = 1) {
   if (quantity > 1 && data.system?.quantity !== undefined) data.system.quantity = quantity;
   return data;
 }
-const custom = (name, type, system) => ({ _id: foundry.utils.randomID(), name, type, system });
+const GPV = { cp: 0.01, sp: 0.1, ep: 0.5, gp: 1, pp: 10 };
+const custom = (name, type, system) => isDnd() ? { _id: foundry.utils.randomID(), name, type, system }
+  : customItem(name, type, { quantity: system.quantity ?? 1, gp: (system.price?.value ?? 0) * (GPV[system.price?.denomination] ?? 1), food: system.type?.value === "food" });
 
 // kind: "person" | "monster" | "animal". amount: множитель шансов (из настройки). Возвращает delta для токена или null.
 export async function rollLoot({ kind, cr = 0, name = "", rand, amount = 1 }) {

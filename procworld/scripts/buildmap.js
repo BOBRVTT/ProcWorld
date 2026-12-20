@@ -28,6 +28,13 @@ export const PRESETS = {
   hut:       { cat: "home", name: "Хижина", kind: "bld", role: "house", w: 7, h: 6, cost: { gold: 60, res: { logs: 20 } }, days: 3 },
   house:     { cat: "home", name: "Дом", kind: "bld", role: "house", w: 10, h: 7, cost: { gold: 300, res: { logs: 25, planks: 20, stone: 10 } }, days: 10 },
   bighouse:  { cat: "home", name: "Большой дом", kind: "bld", role: "house", w: 13, h: 9, cost: { gold: 1000, res: { logs: 40, planks: 40, stone: 30 } }, days: 20 },
+  izba:      { cat: "home", name: "Изба с сенями", kind: "house5", plan: "izba", w: 9, h: 10, cost: { gold: 150, res: { logs: 30 } }, days: 5 },
+  lhouse:    { cat: "home", name: "Дом буквой Г", kind: "house5", plan: "l", w: 12, h: 12, cost: { gold: 500, res: { logs: 30, planks: 30, stone: 15 } }, days: 14 },
+  thouse:    { cat: "home", name: "Дом буквой Т", kind: "house5", plan: "t", w: 13, h: 12, cost: { gold: 600, res: { logs: 35, planks: 30, stone: 15 } }, days: 15 },
+  phouse:    { cat: "home", name: "Дом буквой П (с двумя крыльями)", kind: "house5", plan: "p", w: 15, h: 13, cost: { gold: 1500, res: { logs: 50, planks: 50, stone: 40 } }, days: 25 },
+  longhouse: { cat: "home", name: "Длинный дом", kind: "house5", plan: "long", w: 18, h: 8, cost: { gold: 700, res: { logs: 60, planks: 20 } }, days: 15 },
+  mansion:   { cat: "home", name: "Особняк с флигелями", kind: "house5", plan: "mansion", w: 19, h: 15, cost: { gold: 8000, res: { logs: 60, planks: 100, stone: 180, iron: 15 } }, days: 80 },
+  homestead: { cat: "home", name: "Хутор (дом, сарай, огород)", kind: "homestead", w: 24, h: 17, rot: false, cost: { gold: 700, res: { logs: 50, planks: 35 } }, days: 18, prod: { rations: [1, 3] } },
   manor:     { cat: "home", name: "Усадьба", kind: "bld", role: "house", w: 17, h: 12, cost: { gold: 5000, res: { logs: 60, planks: 80, stone: 120, iron: 10 } }, days: 60 },
   barn:      { cat: "farm", name: "Амбар", kind: "bld", role: "barn", w: 10, h: 7, cost: { gold: 100, res: { logs: 20, planks: 20 } }, days: 5 },
   stable:    { cat: "farm", name: "Конюшня", kind: "bld", role: "stable", w: 12, h: 7, cost: { gold: 200, res: { logs: 25, planks: 25 } }, days: 7 },
@@ -98,6 +105,7 @@ export const units = b => PRESETS[b.p]?.kind === "line" ? Math.max(1, lineCells(
 function clear(m, x, y, w, h, t = m.base ?? T.grass) {
   for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) { const c = m.at(i, j); if (c !== T.road && c !== T.plaza && c !== T.bridge) m.put(i, j, t, true); }
 }
+const pick3 = (r, list) => list[(r() * list.length) | 0];
 const prop = (m, x, y, kind) => (m.props ??= []).push([x, y, kind]);
 
 // Наложить постройки на карту (в порядке постройки). Стены и здания помечаются id постройки.
@@ -111,19 +119,73 @@ export function applyBuilds(m, list) {
   return m;
 }
 
+// 0.49: дом с крыльями внутри своей площадки. Главный корпус — у фасада (сторона двери), крылья — к задней стороне.
+// Вид (где крылья, какой они длины) задаёт b.var — у каждой постройки свой.
+const BACK = { S: "N", N: "S", E: "W", W: "E" };
+function house5(m, b, x, y, w, h, face, plan, role = "house", fixD = 0) {
+  const r = seeded(b.x, b.y, (b.var ?? 0) + 5151), horiz = face === "N" || face === "S", L = horiz ? w : h, D = horiz ? h : w;
+  const P = { izba: [6, 1], l: [7, 1], t: [7, 1], p: [7, 2], long: [D, 0], mansion: [9, 3] }[plan] ?? [D, 0];
+  const mainD = fixD || Math.min(D, P[0] + (plan === "long" ? 0 : r() < 0.5 ? 0 : -1 + (r() * 2 | 0))), backD = D - mainD, depth = backD - 1; // клетка просвета за крылом — внутри площадки
+  const mr = face === "S" ? [x, y + backD, w, mainD] : face === "N" ? [x, y, w, mainD] : face === "E" ? [x + backD, y, mainD, h] : [x, y, mainD, h];
+  m._noWings = true;
+  let main;
+  try {
+    main = m.building(...mr, { face, role, floor: T.floor, manor: plan === "mansion" });
+    if (b.var !== undefined) main.matR = r();
+    const side = BACK[face], put = (off, len) => { const a = m.annex(main, side, off, len, depth); if (a) { a.side = side; if (main.matR !== undefined) a.matR = main.matR; } return a; };
+    if (depth >= 3) {
+      if (plan === "izba") { const len = Math.min(L - 2, 4 + (r() * 2 | 0)); put(1 + (r() * Math.max(1, L - 1 - len) | 0), len); }
+      else if (plan === "l") { const len = Math.min(L - 3, 5 + (r() * 2 | 0)); put(r() < 0.5 ? 1 : L - 1 - len, len); }
+      else if (plan === "t") { const len = Math.min(L - 4, 5 + (r() * 2 | 0)); put((L - len) >> 1, len); }
+      else if (plan === "p") { const len = Math.min((L - 5) >> 1, 4 + (r() * 2 | 0)); put(1, len); put(L - 1 - len, len); }
+      else if (plan === "mansion") { const len = 4 + (r() * 2 | 0); put(1, len); put(L - 1 - len, len); if (r() < 0.7) { const c = Math.min(L - 2 * len - 6, 5); if (c >= 4) put((L - c) >> 1, c); } }
+    }
+  } finally { m._noWings = false; }
+  return main;
+}
+// Площадка без отметки «занято»: так к дому можно приставить крылья, но сама площадка свободна от деревьев
+function clearSoft(m, x, y, w, h, t = m.base ?? T.grass) {
+  for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) { if (!m.inb(i, j)) continue; const c = m.at(i, j); if (c !== T.road && c !== T.plaza && c !== T.bridge) m.put(i, j, t); m.occ[j * m.N + i] = 0; }
+}
+
 function applyOne(m, b) {
   const P = PRESETS[b.p]; if (!P) return;
   const face = P.rot === false ? "S" : b.face ?? "S", [w, h] = dims(b.p, face), { x, y } = b;
+  if (x < 1 || y < 1 || x + w + 1 > m.N || y + h + 1 > m.N) return; // 0.49: карта гекса пересоздана меньшего размера — постройка за краем не ставится
   switch (P.kind) {
     case "bld": {
       clear(m, x - 1, y - 1, w + 2, h + 2);
-      m.building(x, y, w, h, { face, role: P.role, floor: P.floor === 2 ? T.floor2 : T.floor });
+      if (b.var !== undefined && P.role === "house" && (b.p === "bighouse" || b.p === "manor")) { // 0.49: большой дом и усадьба — с крыльями, у каждой свой вид
+        clearSoft(m, x, y, w, h);
+        const r = seeded(b.x, b.y, b.var + 5353);
+        house5(m, b, x, y, w, h, face, b.p === "manor" ? (r() < 0.5 ? "mansion" : "p") : pick3(r, ["l", "t", "l"]), "house", b.p === "manor" ? 8 : 5);
+        break;
+      }
+      const bd = m.building(x, y, w, h, { face, role: P.role, floor: P.floor === 2 ? T.floor2 : T.floor });
+      if (b.var !== undefined) bd.matR = seeded(b.x, b.y, b.var + 5454)();
       const out = face === "S" ? [x + w + 1, y + h - 2] : face === "N" ? [x + w + 1, y + 1] : [x + 1, y + h + 1];
       if (b.p === "sawmill") { prop(m, out[0], out[1], "logs"); prop(m, out[0], out[1] - 2, "beams"); prop(m, x - 3, y + 1, "stumps"); }
       if (b.p === "stable") m.fill(x + w + 1, y, 2, 2, T.hay, true);
       if (b.p === "hunter") prop(m, out[0], out[1], "rack");
       if (b.p === "fishery") prop(m, out[0], out[1], "net");
       if (b.p === "workshop") prop(m, out[0], out[1], "cart");
+      break;
+    }
+    case "house5": {
+      clear(m, x - 1, y - 1, w + 2, h + 2); clearSoft(m, x, y, w, h);
+      house5(m, b, x, y, w, h, face, P.plan);
+      break;
+    }
+    case "homestead": { // дом, сарай и огород за плетнём; что где стоит — у каждого хутора своё
+      clear(m, x, y, w, h); clearSoft(m, x + 1, y + 1, w - 2, h - 2);
+      const r = seeded(b.x, b.y, (b.var ?? 0) + 5252), flip = r() < 0.5, hx = flip ? x + w - 12 : x + 1, gx = flip ? x + 1 : x + w - 11;
+      const hb = house5(m, b, hx, y + 1, 11, 11, "S", r() < 0.5 ? "l" : "izba");
+      m.building(gx + 1, y + 1, 9, 6, { face: "S", role: "barn" });
+      farmPlot(m, gx, y + 8, 10, 7);
+      for (let i = x; i < x + w; i++) for (const j of [y, y + h - 1]) if (m.at(i, j) !== T.road) m.put(i, j, T.fence, true);
+      for (let j = y; j < y + h; j++) for (const i of [x, x + w - 1]) if (m.at(i, j) !== T.road) m.put(i, j, T.fence, true);
+      const gate = hb ? hb.door[0] : x + (w >> 1); for (let i = gate - 1; i <= gate + 1; i++) m.put(i, y + h - 1, T.dirt, true);
+      m.fill(hx + 2, y + 12, 2, 2, T.hay, true); prop(m, flip ? x + 2 : x + w - 3, y + h - 3, "cart");
       break;
     }
     case "tent": clear(m, x, y, w, h, T.dirt); m.fill(x, y, w, h, T.tent, true); break;

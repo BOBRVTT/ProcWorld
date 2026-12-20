@@ -1,5 +1,6 @@
 // ProcWorld © 2026 BOBRVTT. Все права защищены / All rights reserved. См. LICENSE.
 // Жизнь на картах: животные по биомам, жители, постоянное состояние (убитые), журналы, блуждание
+import { isDnd, heroLevel, actorIndexFields, creatureInfo, setBio, withCoins } from "./sys.js";
 import { terrain } from "./gen.js";
 import { seeded, hashStr } from "./rng.js";
 import { temperOf } from "./ai.js";
@@ -43,7 +44,7 @@ export function worldLevel() {
 }
 
 export function partyLevel() {
-  const lv = game.actors.filter(a => a.type === "character" && a.hasPlayerOwner).map(a => a.system.details.level || 1);
+  const lv = game.actors.filter(a => a.type === "character" && a.hasPlayerOwner).map(a => heroLevel(a));
   return lv.length ? Math.round(lv.reduce((a, b) => a + b) / lv.length) : 1;
 }
 
@@ -54,12 +55,10 @@ async function bestiary() {
   if (cache) return cache;
   const list = [];
   for (const pack of selectedPacks("Actor")) {
-    const index = await pack.getIndex({ fields: ["system.details.cr", "system.details.type.value", "system.attributes.movement.walk", "system.attributes.movement.swim"] });
+    const index = await pack.getIndex({ fields: actorIndexFields() });
     for (const e of index) if (e.type === "npc") {
-      const mv = e.system?.attributes?.movement ?? {}, swim = Number(mv.swim ?? 0) || 0;
-      // скорость ходьбы не указана: у плавающих это значит «по суше не ходит», у остальных — обычные 30 футов
-      const walk = mv.walk == null || mv.walk === "" ? (swim > 0 ? 0 : 30) : Number(mv.walk) || 0;
-      list.push({ pack: pack.collection, id: e._id, name: e.name, cr: Number(e.system?.details?.cr ?? 0), kind: e.system?.details?.type?.value,
+      const { cr, kind, walk, swim } = creatureInfo(e); // 0.49: поля по игровой системе (dnd5e, Pathfinder...)
+      list.push({ pack: pack.collection, id: e._id, name: e.name, cr, kind,
         walk, swim, aquatic: walk <= 0 && swim > 0 || AQUATIC.test(e.name) });
     }
   }
@@ -164,8 +163,7 @@ async function personActor(template, person, key, slotId, replaced = false) {
   data.folder = await placeFolder(key);
   data.flags = { ...(data.flags ?? {}), [ID]: { person: flag, tpl: template.getFlag(ID, "src") ?? null } }; // метку src не переносим, иначе копия сойдёт за шаблон
   data.prototypeToken = { ...(data.prototypeToken ?? {}), name: person.display };
-  foundry.utils.setProperty(data, "system.details.biography.value", person.bio);
-  foundry.utils.setProperty(data, "system.details.biography.public", person.pub);
+  setBio(data, person.bio, person.pub);
   data.ownership = { default: 0 };
   return Actor.create(data);
 }
@@ -205,7 +203,7 @@ export async function spawnSlots(scene, key, slots, { seed, poolFor, disposition
       : loot > 0 ? await rollLoot({ kind: lootKind(kinds.get(`${rec.pack}.${rec.id}`), { ...slot, villager: slot.villager ?? villager }), cr: rec.cr ?? 0, name: rec.name,
       rand: seeded(hashStr(slot.slot), hashStr(key), seed + 31), amount: loot }).catch(err => (console.error(ID, "добыча:", err), null)) : null;
     const td = await actor.getTokenDocument({
-      x: slot.x, y: slot.y, disposition: slot.disposition ?? (calm ? 0 : disposition), level: scene.firstLevel?.id, ...(drop ? { delta: drop } : {}),
+      x: slot.x, y: slot.y, disposition: slot.disposition ?? (calm ? 0 : disposition), level: scene.firstLevel?.id, ...(drop ? { delta: isDnd() ? drop : await withCoins(drop.items, drop.system?.currency) } : {}),
       flags: { [ID]: { slot: slot.slot, key, villager: slot.villager ?? villager, undead: !!slot.undead, roam: !!slot.roam, job: slot.person?.job ?? null,
         group: slot.group ?? null, idx: slot.idx ?? 0, anchor: slot.anchor ?? null, leash: slot.leash ?? 0, ...(rec.temper ? { temper: rec.temper } : {}) } }
     });

@@ -4,6 +4,7 @@
 //  - warnFrom…warnTo: игрока предупреждают, что его могут заметить;
 //  - noticeAuto…checkTo: герой бросает Скрытность против пассивного Восприятия существа, отдельно для каждого существа или одну на группу (noticeMode);
 //  - ближе noticeAuto: замечают всегда.
+import { passivePerception, stealthBonus, rollStealthSkill, isStealthMessage } from "./sys.js";
 const ID = "procworld";
 const KEEP = 5;      // заметившее существо держит героя в поле внимания чуть дальше
 const MEMORY = 10;   // сколько тиков помнит, потеряв из виду
@@ -24,7 +25,7 @@ const gmIds = () => game.users.filter(u => u.isGM).map(u => u.id);
 
 // Помеха Скрытности от надетых доспехов
 const noisy = actor => !!actor?.items?.some?.(i => i.type === "equipment" && i.system?.equipped && i.system?.properties?.has?.("stealthDisadvantage"));
-const passiveOf = actor => Number(actor?.system?.skills?.prc?.passive ?? 10) || 10;
+const passiveOf = actor => passivePerception(actor); // 0.49: по игровой системе
 
 function tell(token, text, rolls = []) {
   const players = game.users.filter(u => !u.isGM && token.actor?.testUserPermission(u, "OWNER"));
@@ -36,7 +37,7 @@ function tell(token, text, rolls = []) {
 }
 
 async function rollStealth(token) {
-  const bonus = Number(token.actor?.system?.skills?.ste?.total ?? 0) || 0;
+  const bonus = stealthBonus(token.actor);
   const roll = await new Roll(`${noisy(token.actor) ? "2d20kl" : "1d20"} + ${bonus}`).evaluate();
   return roll;
 }
@@ -188,8 +189,7 @@ function requestRoll(token) {
 // Результат броска Скрытности (из листа персонажа или по кнопке) — у мастера сверяем со всеми, кто мог заметить
 export function onChatRoll(message) {
   if (!game.users.activeGM?.isSelf || !asks.size) return;
-  const r = message.flags?.dnd5e?.roll, rolls = message.rolls ?? [];
-  const isSte = r ? r.type === "skill" && (r.skillId === "ste" || r.skill === "ste") : /скрытн|stealth/i.test(message.flavor ?? "");
+  const rolls = message.rolls ?? [], isSte = isStealthMessage(message);
   if (!isSte || !rolls.length) return;
   const total = rolls[0].total, actorId = message.speaker?.actor;
   for (const [id, a] of asks) {
@@ -214,8 +214,7 @@ export function bindChat(message, html) {
     ev.preventDefault();
     const actor = game.actors.get(b.dataset.pwStealthRoll);
     if (!actor?.isOwner) return ui.notifications.warn("Это не ваш персонаж.");
-    try { await actor.rollSkill({ skill: "ste" }); }
-    catch (err) { try { await actor.rollSkill("ste"); } catch (e) { console.error(ID, e); ui.notifications.error("Не удалось бросить Скрытность."); } }
+    try { await rollStealthSkill(actor); } catch (e) { console.error(ID, e); ui.notifications.error("Не удалось бросить Скрытность."); }
   }));
   el?.querySelectorAll?.("[data-pw-stealth-ask]").forEach(b => b.addEventListener("click", ev => {
     ev.preventDefault();

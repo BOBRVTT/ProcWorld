@@ -4,13 +4,14 @@ import { T } from "./gen.js";
 import { pick, between } from "./rng.js";
 import { ringWall, tower as makeTower, wallSeg } from "./walls.js";
 import { castle } from "./features.js";
-import { houseDims } from "./local.js";
+import { houseDims, cityR } from "./local.js";
 import { greens } from "./parks.js";
 
 export function buildShapedCity(m, rand, style) {
   const N = m.N, mid = N >> 1, TAU = Math.PI * 2, K = 36;
   const mega = !!m.mega; // 0.44: мегаполис — город почти на всю карту (кварталы, внутренняя стена «верхнего города», несколько рынков)
-  const R = Math.round(between(rand, 108, 125) * (mega ? 1.72 : 1)), rot0 = rand() * TAU, rot = style === "harbor" && m.harborDir !== undefined ? m.harborDir : rot0, c = Math.cos(rot), s = Math.sin(rot);
+  const fx6 = (m.fx ?? 0) >= 6; // 0.49: размер города — по карте и свой у каждого города
+  const R = fx6 ? cityR(m, mega) : Math.round(between(rand, 108, 125) * (mega ? 1.72 : 1)), rot0 = rand() * TAU, rot = style === "harbor" && m.harborDir !== undefined ? m.harborDir : rot0, c = Math.cos(rot), s = Math.sin(rot);
   const rad = Array.from({ length: K }, () => style === "rock" ? R * (0.8 + rand() * 0.3) : R);
   if (style === "rock") for (let pass = 0; pass < 2; pass++) { // сглаживаем контур, чтобы стена не давала острых «зубьев»
     const prev = rad.slice();
@@ -19,7 +20,7 @@ export function buildShapedCity(m, rand, style) {
   // 0.45: неровный контур — вытянутость, волны и выступы, у каждого города свои (только новые карты)
   const fx2 = (m.fx ?? 0) >= 2, own = m.own ?? null;
   if (fx2) {
-    const harm = [2, 3, 4, 5].map(h => [h, (style === "rock" ? 0.03 : 0.05) * rand() * (h === 2 ? 2 : 1), rand() * TAU]);
+    const harm = [2, 3, 4, 5].map(h => [h, (style === "rock" ? 0.03 : 0.05) * rand() * (h === 2 ? (fx6 ? 2 + rand() * 2.5 : 2) : 1), rand() * TAU]); // 0.49: вытянутые города встречаются чаще
     const bumps = Array.from({ length: between(rand, 1, 3) }, () => [rand() * TAU, (rand() < 0.3 ? -0.1 : 0.12) * (0.6 + rand() * 0.8), 0.35 + rand() * 0.4]);
     for (let i = 0; i < K; i++) {
       const a = i / K * TAU; let f = 1;
@@ -27,7 +28,7 @@ export function buildShapedCity(m, rand, style) {
       for (const [b, amp, w] of bumps) { const d = Math.atan2(Math.sin(a - b), Math.cos(a - b)); f += amp * Math.exp(-(d * d) / (2 * w * w)); }
       rad[i] *= f;
     }
-    const top = Math.max(...rad), lim = mid - 14;
+    const top = Math.max(...rad), lim = fx6 ? mid - (N < 250 ? 11 : 24) : mid - 14; // 0.49: ров и стена не выходят за край
     if (top > lim) for (let i = 0; i < K; i++) rad[i] *= lim / top;
   }
   const radius = a => { const f = (((a % TAU) + TAU) % TAU) / TAU * K, i = Math.floor(f) % K; return rad[i] + (rad[(i + 1) % K] - rad[i]) * (f % 1); };
@@ -49,7 +50,7 @@ export function buildShapedCity(m, rand, style) {
   const quirks = new Set();
   if (fx2) {
     const pool = ["lake", "canal", "cemetery", "ruins", "gardens", "citadel"].filter(q => !(q === "canal" && (own === "desert" || own === "volcanic" || own === "volcano")) && !(q === "lake" && style === "rock"));
-    for (let n = between(rand, 1, 2); n > 0 && pool.length; n--) quirks.add(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
+    for (let n = fx6 && R < 60 ? 1 : between(rand, 1, 2); n > 0 && pool.length; n--) quirks.add(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
   }
   if (quirks.has("canal")) { // канал через весь город: улицы пересекают его мостами
     const a = rand() * TAU, ca = Math.cos(a), sa = Math.sin(a), off = (rand() - 0.5) * R * 0.5, ph = rand() * 9;
@@ -67,10 +68,13 @@ export function buildShapedCity(m, rand, style) {
   }
 
   // улицы: кольца и лучи
-  const spokes = (mega ? (style === "radial" ? 12 : style === "rock" ? 9 : 10) : style === "radial" ? 8 : style === "rock" ? 5 : 7) + (fx2 ? between(rand, -1, 1) : 0), gates = [], spokeAngles = [];
+  let spokes = (mega ? (style === "radial" ? 12 : style === "rock" ? 9 : 10) : style === "radial" ? 8 : style === "rock" ? 5 : 7) + (fx2 ? between(rand, -1, 1) : 0);
+  const small = fx6 && R < 60; // 0.49: в маленьком городе улицы уже и их меньше
+  if (fx6) spokes = Math.max(4, Math.round(spokes * Math.min(1, R / (mega ? 190 : 110))));
+  const gates = [], spokeAngles = [];
   let rings = mega ? (style === "radial" ? [0.16, 0.3, 0.44, 0.58, 0.72, 0.86] : [0.22, 0.44, 0.62, 0.8]) : style === "radial" ? [0.28, 0.52, 0.76] : [0.42, 0.72];
   if (fx2) { // число колец и их расстояния — свои у каждого города
-    const n = Math.max(2, rings.length + between(rand, -1, 1));
+    const n = small ? 1 : fx6 ? Math.max(1, Math.round(rings.length * Math.min(1, R / (mega ? 190 : 110))) + between(rand, -1, 1)) : Math.max(2, rings.length + between(rand, -1, 1));
     rings = Array.from({ length: n }, (_, i) => (0.12 + 0.76 * (i + 0.5 + (rand() - 0.5) * 0.5) / n));
   }
   for (const k of rings) {
@@ -78,19 +82,19 @@ export function buildShapedCity(m, rand, style) {
     let prev;
     for (let i = 0; i <= K; i++) {
       const a = i / K * TAU, p = pt(a, radius(a) * (k + (i % K ? (rand() - 0.5) * wob : 0)));
-      if (prev) line(prev, p, (x, y) => m.brush(x, y, 3));
+      if (prev) line(prev, p, (x, y) => m.brush(x, y, small ? 2 : 3));
       prev = p;
     }
   }
   for (let k = 0; k < spokes; k++) {
     const a = rot + Math.PI / spokes + k * TAU / spokes + (fx2 ? (rand() - 0.5) * 0.45 : style === "radial" ? 0 : (rand() - 0.5) * 0.3);
     const main = k % 2 === 0, gate = main && !(style === "harbor" && Math.cos(a - rot) > 0.3);
-    line([mid, mid], pt(a, gate ? N : radius(a) - 7), (x, y) => m.brush(x, y, main ? 4 : 3));
+    line([mid, mid], pt(a, gate ? N : radius(a) - 7), (x, y) => m.brush(x, y, small ? (main ? 3 : 2) : main ? 4 : 3));
     if (gate) gates.push(((a % TAU) + TAU) % TAU);
     spokeAngles.push(((a % TAU) + TAU) % TAU);
   }
 
-  if ((style === "rock" && m.layout >= 4) || quirks.has("lake")) { // озеро только там, где нет дорог
+  if (((style === "rock" && m.layout >= 4) || quirks.has("lake")) && !(fx6 && R < 70)) { // озеро только там, где нет дорог
     for (let n = 0; n < 300; n++) {
       const [px, py] = pt(rand() * TAU, R * (0.45 + rand() * 0.2)), r = n < 150 ? 13 : 9;
       let clear = true;
@@ -113,7 +117,7 @@ export function buildShapedCity(m, rand, style) {
     const [gx, gy] = [Math.round(g.c[0] - g.ux * 7), Math.round(g.c[1] - g.uy * 7)];
     m.gates.push([gx, gy]); m.npc.push({ role: "guard", x: gx, y: gy });
   }
-  if (mega) { // стена верхнего города: ворота на каждой улице-луче
+  if (mega && !(fx6 && R < 120)) { // стена верхнего города: ворота на каждой улице-луче
     const inner = ringWall(m, { cx: mid, cy: mid, K: 28, radius: a => radius(a) * 0.37, gates: spokeAngles, gateHalf: 5.5, towerAt: k => k % 4 === 0 });
     for (const g of inner) m.npc.push({ role: "guard", x: Math.round(g.c[0] - g.ux * 5), y: Math.round(g.c[1] - g.uy * 5) });
     m.innerWallR = R * 0.37;
@@ -122,20 +126,29 @@ export function buildShapedCity(m, rand, style) {
   // площадь, рынок и замок
   const [mx, my] = style === "radial" ? [mid, mid] : local(-R * 0.1, -R * 0.45);
   let [kx, ky] = style === "radial" ? [mid, mid] : mega ? local(-R * 0.14, R * 0.08) : local(style === "harbor" ? -R * 0.15 : -R * 0.35, style === "harbor" ? R * 0.1 : R * 0.2);
-  if (fx2 && !mega && (style === "radial" || quirks.has("citadel"))) { // цитадель у стены, на выступе города
+  // 0.49: в маленьком городе вместо крепости — замок без стен или дом правителя
+ const keepKind = !fx6 || R >= 92 ? "fortress" : R >= 62 ? "castle" : "hall";
+  if (fx2 && (!mega || keepKind !== "fortress") && (style === "radial" || quirks.has("citadel") || keepKind !== "fortress" && fx6)) { // цитадель у стены, на выступе города
     let best = 0, ba = rand() * TAU;
     for (let i = 0; i < 24; i++) { const a = i / 24 * TAU; if (radius(a) > best && !(style === "harbor" && Math.cos(a - rot) > -0.2)) { best = radius(a); ba = a; } }
-    [kx, ky] = pt(ba, Math.min(radius(ba) - 40, R * 0.5));
+    [kx, ky] = pt(ba, keepKind === "fortress" ? Math.min(radius(ba) - 40, R * 0.5) : Math.min(radius(ba) - (keepKind === "castle" ? 22 : 14), R * 0.55));
   }
   const disk = (x, y, r, t) => { for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (i * i + j * j <= r * r) m.put(x + i, y + j, t, true); };
-  disk(mx, my, style === "radial" ? 27 : 15, T.plaza);
-  if (fx2) fortress(m, kx, ky, own, rand);
+  const plazaR = fx6 ? Math.max(7, Math.min(style === "radial" ? 27 : 15, Math.round(R * (style === "radial" ? 0.2 : 0.13)))) : style === "radial" ? 27 : 15;
+  disk(mx, my, plazaR, T.plaza);
+  if (keepKind !== "fortress") { // площадка под замок или дом правителя
+    const r = keepKind === "castle" ? 16 : 9, rj = keepKind === "castle" ? 14 : 7;
+    for (let j = -rj; j <= rj; j++) for (let i = -r; i <= r; i++) if (m.inb(kx + i, ky + j)) { if (m.at(kx + i, ky + j) !== T.water && m.at(kx + i, ky + j) !== T.river) m.put(kx + i, ky + j, T.plaza, true); }
+  }
+  else if (fx2) fortress(m, kx, ky, own, rand);
   else {
   disk(kx, ky, 18, T.floor2); // пол заходит под стену — края стен ничего не обнажают
   for (let j = -22; j <= 22; j++) for (let i = -22; i <= 22; i++) if (i * i + j * j <= 22 * 22 && m.inb(kx + i, ky + j)) m.occ[(ky + j) * m.N + kx + i] = 1;
   }
-  const hall = m.v5 ? castle(m, kx, ky, { rand, wealth: m.wealth }) : m.building(kx - 8, ky - 6, 16, 12, { floor: T.floor2, role: "keep" });
-  if (fx2) fortressWalls(m, kx, ky);
+  const hall = keepKind === "hall" ? m.building(kx - 7, ky - 5, 14, 10, { floor: T.floor2, role: "keep", face: "S", manor: true })
+    : m.v5 ? castle(m, kx, ky, { rand, wealth: m.wealth }) : m.building(kx - 8, ky - 6, 16, 12, { floor: T.floor2, role: "keep" });
+  if (keepKind !== "fortress") { if (keepKind === "castle") m.npc.push({ role: "guard", x: kx - 3, y: ky + 12 }); }
+  else if (fx2) fortressWalls(m, kx, ky);
   else {
   if (!fx2) m.fill(kx - 2, ky + 17, 4, 6, T.road); // вход в замок
   if (m.v5) { m.fill(kx - 1, ky + 10, 3, 8, T.road, true); m.fill(kx + 9, ky + 12, 2, 2, T.well, true); } // дорожка от ворот к донжону и колодец во дворе
@@ -146,13 +159,13 @@ export function buildShapedCity(m, rand, style) {
   }
   ringWall(m, { cx: kx, cy: ky, K: 16, radius: () => 18.4, gates: [Math.PI / 2], gateHalf: 6.5, towerAt: k => k % 4 === 2, isWet: () => false });
   }
-  m.npc.push({ role: "guard", x: kx - 2, y: ky + 13 }, { role: "guard", x: kx + 2, y: ky + 13 });
-  m.places.keep = [kx, ky]; m.places.market = [mx, style === "radial" ? my + 23 : my];
-  m.marketC = [mx, my, style === "radial" ? 25 : 13]; // 0.48: центр и радиус рыночной площади
+  m.npc.push({ role: "guard", x: kx - 2, y: ky + (keepKind === "hall" ? 7 : 13) }, { role: "guard", x: kx + 2, y: ky + (keepKind === "hall" ? 7 : 13) });
+  m.places.keep = [kx, ky]; m.places.market = [mx, style === "radial" ? my + plazaR - 4 : my];
+  m.marketC = [mx, my, plazaR - 2]; // 0.48: центр и радиус рыночной площади
   if (m.v5) m.npc.push({ role: "noble", job: "ruler", x: kx, y: ky - 1 }, { role: "noble", job: "noble", x: kx + 9, y: ky + 2 }, { role: "folk", job: "cook", x: kx - 10, y: ky - 1 }, { role: "guard", x: kx + 9, y: ky + 6 });
   else m.npc.push({ role: "noble", job: "ruler", x: hall.x + 4, y: hall.y + 4 }, { role: "noble", job: "noble", x: hall.x + 10, y: hall.y + 5 });
   for (let k = 0; k < 8; k++) {
-    const [x, y] = pt(k * TAU / 8 + 0.4, 0); const a = k * TAU / 8 + 0.4, d = style === "radial" ? 23 : 11;
+    const [x, y] = pt(k * TAU / 8 + 0.4, 0); const a = k * TAU / 8 + 0.4, d = plazaR - 4;
     const sx = Math.round(mx + Math.cos(a) * d) - 1, sy = Math.round(my + Math.sin(a) * d) - 1;
     if (m.at(sx, sy) !== T.plaza) continue;
     m.fill(sx, sy, 3, 3, T.stall); m.npc.push({ role: "folk", job: "merchant", x: sx + 1, y: sy + 3 });
@@ -185,7 +198,7 @@ export function buildShapedCity(m, rand, style) {
     }
   }
   if (quirks.has("ruins")) { // старый квартал: развалины после пожара или войны
-    const a = rand() * TAU, [cx, cy] = pt(a, radius(a) * 0.6), r = 16 + rand() * 8;
+    const a = rand() * TAU, [cx, cy] = pt(a, radius(a) * 0.6), r = (16 + rand() * 8) * (fx6 ? Math.min(1, R / 110) : 1);
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
       const x = Math.round(cx + i), y = Math.round(cy + j);
       if (Math.hypot(i, j) > r || !m.free(x, y) || WETS.has(m.at(x, y))) continue;
@@ -193,7 +206,7 @@ export function buildShapedCity(m, rand, style) {
     }
   }
   if (quirks.has("gardens")) { // сады и парк
-    const a = rand() * TAU, [cx, cy] = pt(a, radius(a) * 0.55), r = 14 + rand() * 8;
+    const a = rand() * TAU, [cx, cy] = pt(a, radius(a) * 0.55), r = (14 + rand() * 8) * (fx6 ? Math.min(1, R / 110) : 1);
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
       const x = Math.round(cx + i), y = Math.round(cy + j);
       if (Math.hypot(i, j) <= r && m.free(x, y) && !WETS.has(m.at(x, y))) m.put(x, y, rand() < 0.15 ? T.forest : T.garden, true);
@@ -202,13 +215,13 @@ export function buildShapedCity(m, rand, style) {
 
   // особые здания и жильё
   const face = (x, y) => Math.abs(x - mid) > Math.abs(y - mid) ? (x > mid ? "W" : "E") : (y > mid ? "N" : "S");
-  const house = (x, y, w, h, role, floor = T.floor, manor = false) => m.canBuild(x, y, w, h, 1) ? m.building(x, y, w, h, { face: face(x, y), role, floor, manor }) : null;
+  const house = (x, y, w, h, role, floor = T.floor, manor = false) => m.canBuild(x, y, w, h, small && role === "house" ? 0 : 1) ? m.building(x, y, w, h, { face: face(x, y), role, floor, manor }) : null;
   const special = [["temple", 12, 15, "priest"], ["tavern", 12, 9, "tavern"], ["forge", 9, 8, "smith"], ["barracks", 15, 8, "guard"]];
   if (mega) special.push(...[["temple", 12, 15, "priest"], ["temple", 12, 15, "priest"], ["tavern", 12, 9, "tavern"], ["tavern", 12, 9, "tavern"], ["tavern", 12, 9, "tavern"],
     ["tavern", 12, 9, "tavern"], ["forge", 9, 8, "smith"], ["forge", 9, 8, "smith"], ["barracks", 15, 8, "guard"], ["barracks", 15, 8, "guard"]]);
   for (const [kind, w, h, job] of special) {
     for (let n = 0; n < 600; n++) {
-      const [x, y] = pt(rand() * TAU, 25 + rand() * (R - 45));
+      const [x, y] = fx6 ? pt(rand() * TAU, Math.min(25, R * 0.3) + rand() * Math.max(6, R - 20 - Math.min(25, R * 0.3))) : pt(rand() * TAU, 25 + rand() * (R - 45));
       const [ww, hh] = kind === "temple" && m.fx >= 5 && (face(x, y) === "E" || face(x, y) === "W") ? [h, w] : [w, h]; // 0.48: неф вдоль оси вход — алтарь
       const b = house(x, y, ww, hh, kind, kind === "temple" ? T.floor2 : T.floor);
       if (!b) continue;
@@ -218,22 +231,23 @@ export function buildShapedCity(m, rand, style) {
       break;
     }
   }
-  greens(m, mid, mid, 30, R - 30, mega ? "mega" : "city"); // 0.48: сады, парки, лабиринты — до жилых домов
+  greens(m, mid, mid, fx6 ? Math.min(30, Math.round(R * 0.3)) : 30, fx6 ? R - Math.max(12, Math.round(R * 0.22)) : R - 30, mega ? "mega" : "city", fx6 ? R : 0); // 0.48: сады, парки, лабиринты — до жилых домов
   let count = 0;
-  for (let n = 0, lim = mega ? 40000 : 9000, most = mega ? 1150 : 370; n < lim && count < most; n++) {
+  const area = fx6 ? Math.min(1.3, (R / (mega ? 200 : 116)) ** 2) : 1;
+  for (let n = 0, lim = Math.round((mega ? 40000 : 9000) * Math.max(0.3, area)), most = Math.max(10, Math.round((mega ? 1150 : 370) * area)); n < lim && count < most; n++) {
     const a = rand() * TAU, d = Math.sqrt(rand()) * (radius(a) - 9), [x, y] = pt(a, d);
     const sector = Math.floor((((a - rot) % TAU + TAU) % TAU) / TAU * 8) % 4;
     if (sector === 2 && rand() < 0.6) continue; // зелёный квартал
-    const [lo, hi] = sector === 0 ? [9, 12] : [8, 10];
-    const hd = houseDims(m, rand, between(rand, lo, hi), between(rand, 6, 7));
-    const b = house(x, y, hd.w, hd.h, "house", T.floor, !!hd.manor);
+    const [lo, hi] = small ? [7, 9] : sector === 0 ? [9, 12] : [8, 10];
+    const hd = houseDims(m, rand, between(rand, lo, hi), small ? between(rand, 5, 6) : between(rand, 6, 7));
+    const b = house(x, y, hd.w, hd.h, "house", T.floor, !!hd.manor); 
     if (b) { count++; m.npc.push({ role: "folk", x: b.out[0], y: b.out[1] }); }
   }
   for (let y = mid - R; y < mid + R; y++) for (let x = mid - R; x < mid + R; x++)
     if (m.at(x, y) === T.grass && m.free(x, y) && Math.hypot(x - mid, y - mid) < R - 6 && rand() < 0.4) m.put(x, y, rand() < 0.5 ? T.garden : T.dirt);
 
   // предместья
-  for (let n = 0, huts = 0; n < (mega ? 3000 : 1500) && huts < (mega ? 60 : 30) && m.gates.length; n++) {
+  for (let n = 0, huts = 0, most = fx6 ? Math.max(4, Math.round((mega ? 60 : 30) * R / (mega ? 200 : 116) * m.N / 500)) : mega ? 60 : 30; n < (mega ? 3000 : 1500) && huts < most && m.gates.length; n++) {
     const [gx, gy] = pick(rand, m.gates), a = Math.atan2(gy - mid, gx - mid) + (rand() - 0.5) * 0.6;
     const [x, y] = pt(a, radius(a) + 14 + rand() * 28);
     if (house(x, y, 8, 6, "house")) huts++;
@@ -241,7 +255,7 @@ export function buildShapedCity(m, rand, style) {
   // гавань: причалы, корабли, молы с маяками
   if (style === "harbor") {
     const plank = (x, y) => m.fill(x - 1, y - 1, 3, 3, T.bridge);
-    const span = mega ? Math.round(R * 0.62 / 14) * 14 : 70;
+    const span = mega || fx6 ? Math.max(14, Math.round(Math.min(mega ? R * 0.62 : 70, R * 0.6) / 14) * 14) : 70;
     for (let v = -span; v <= span; v += 14) {
       line(local(shore(v) - 2, v), local(shore(v) + between(rand, 16, 30), v), plank);
       const along = between(rand, 8, 34), [x, y] = local(shore(v) + along, v + 6);

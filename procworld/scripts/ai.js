@@ -4,6 +4,7 @@
 //  - травоядные пасутся стадом и убегают от героев;
 //  - хищники, нежить и чудовища замечают героев, бегут к ним и, подойдя вплотную, вступают в бой (создают бой и вносят в него участников).
 // Путь ищется по модели карты (клетки + стены домов), а перед каждым шагом проверяется настоящими стенами сцены.
+import { walkSpeed, actorCr } from "./sys.js";
 import { T } from "./gen.js";
 import { notice, finish } from "./notice.js";
 import { levelOf } from "./status.js";
@@ -192,7 +193,7 @@ function fightOver(c) {
   return !foes.length || !pcs.length || foes.every(down) || pcs.every(down);
 }
 const inFight = t => { const c = t.combatant?.combat; return !!c && !fightOver(c); };
-const walkOf = t => Number(t.actor?.system?.attributes?.movement?.walk ?? 30) || 30;
+const walkOf = t => walkSpeed(t.actor);
 
 const blockedBy = (a, b, type = "move") => {
   try { return !!CONFIG.Canvas.polygonBackends[type].testCollision(a, b, { type, mode: "any" }); } catch (e) { return false; }
@@ -296,7 +297,7 @@ const townNeed = (ctx, t) => townie(ctx, t) ? (t.flags[ID].job === "guard" ? 2 :
 function kindOf(t, ctx) {
   const f = t.flags?.[ID];
   if (!f?.slot) return null;
-  const actorName = t.actor?.name ?? t.name, cr = Number(t.actor?.system?.details?.cr ?? 0);
+  const actorName = t.actor?.name ?? t.name, cr = actorCr(t.actor);
   if (f.temper === "calm") return null;
   if (f.undead) return "undead";
   if (townie(ctx, t)) {

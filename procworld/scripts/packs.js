@@ -1,15 +1,16 @@
 // ProcWorld © 2026 BOBRVTT. Все права защищены / All rights reserved. См. LICENSE.
 // Библиотеки (компендиумы), из которых берутся существа и предметы для сундуков.
-// Пустой выбор = вшитые в систему dnd5e (SRD).
+// Пустой выбор = встроенные в игровую систему (dnd5e SRD, бестиарии и снаряжение Pathfinder...).
+import { isBuiltinPack } from "./sys.js";
 const ID = "procworld";
 export const KINDS = {
   Actor: { key: "packsActors", title: "Существа", hint: "Откуда берутся звери, нежить, чудовища и жители (записи типа NPC)." },
   Item: { key: "packsItems", title: "Предметы для сундуков", hint: "Откуда берётся добыча (расходники, снаряжение, инструменты и ценности без редкости)." }
 };
-const builtin = type => game.packs.filter(p => p.documentName === type && p.metadata.packageName === "dnd5e");
+const builtin = type => game.packs.filter(p => p.documentName === type && isBuiltinPack(p)); // 0.49: встроенные в игровую систему (dnd5e, pf2e...)
 
 // Выбранные мастером библиотеки.
-// Пока выбор ни разу не сохраняли — вшитые в dnd5e (SRD), а при их отсутствии любые. После сохранения используется ТОЛЬКО отмеченное:
+// Пока выбор ни разу не сохраняли — встроенные в игровую систему, а при их отсутствии любые. После сохранения используется ТОЛЬКО отмеченное:
 // если всё снято (в том числе SRD), существ и предметов из библиотек не будет, никаких скрытых запасных источников.
 export const configured = type => !!game.settings.get(ID, `${KINDS[type].key}Set`);
 export function selectedPacks(type) {
@@ -23,10 +24,10 @@ export function selectedPacks(type) {
 export function allowedPack(collection, type = "Actor") {
   return selectedPacks(type).some(p => p.collection === collection);
 }
-export const isSRD = p => p?.metadata?.packageName === "dnd5e";
+export const isSRD = p => isBuiltinPack(p);
 
 const esc = s => foundry.utils.escapeHTML?.(String(s)) ?? String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const source = p => p.metadata.packageName === "dnd5e" ? "dnd5e (вшитая, SRD)" : { world: "мир", module: "модуль", system: "система" }[p.metadata.packageType] + ": " + p.metadata.packageName;
+const source = p => isBuiltinPack(p) ? `${p.metadata.packageName} (встроенная в систему)` : { world: "мир", module: "модуль", system: "система" }[p.metadata.packageType] + ": " + p.metadata.packageName;
 
 // Окно выбора библиотек: сканирует все доступные компендиумы
 export function registerPacksMenu(onSave) {
@@ -41,9 +42,9 @@ export function registerPacksMenu(onSave) {
       const section = type => {
         const { key, title, hint } = KINDS[type], saved = game.settings.get(ID, key) ?? [];
         const rows = game.packs.filter(p => p.documentName === type)
-          .sort((a, b) => (b.metadata.packageName === "dnd5e") - (a.metadata.packageName === "dnd5e") || a.metadata.label.localeCompare(b.metadata.label))
+          .sort((a, b) => isBuiltinPack(b) - isBuiltinPack(a) || a.metadata.label.localeCompare(b.metadata.label))
           .map(p => {
-            const on = configured(type) || saved.length ? saved.includes(p.collection) : p.metadata.packageName === "dnd5e";
+            const on = configured(type) || saved.length ? saved.includes(p.collection) : isBuiltinPack(p);
             return `<label style="display:flex;gap:8px;align-items:baseline;padding:2px 0"><input type="checkbox" name="${type}" value="${esc(p.collection)}" ${on ? "checked" : ""}>
               <span><strong>${esc(p.metadata.label)}</strong> <small>(${p.index.size}) · ${esc(source(p))}</small></span></label>`;
           }).join("") || "<p><em>Библиотек не найдено.</em></p>";
@@ -73,7 +74,7 @@ export function registerPacksMenu(onSave) {
   }
   game.settings.registerMenu(ID, "packs", {
     name: "Библиотеки существ и предметов", label: "Выбрать библиотеки", icon: "fa-solid fa-book",
-    hint: "Откуда брать существ и предметы для сундуков: по умолчанию вшитые в dnd5e (SRD), можно подключить свои и из модулей.",
+    hint: "Откуда брать существ и предметы для сундуков: по умолчанию встроенные в игровую систему (dnd5e SRD, бестиарии Pathfinder и т.п.), можно подключить свои и из модулей.",
     type: PacksConfig, restricted: true
   });
   for (const { key } of Object.values(KINDS)) {

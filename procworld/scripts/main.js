@@ -41,7 +41,7 @@ const HEX = { cols: 20, rows: 16, size: 100 };
 const LOCAL = { size: 50 };   // пикселей на клетку (5 футов); карта 500x500 клеток = 2500 футов
 const DUN = { size: 50 };
 const V = 6;
-const FX = 5; // 0.48: 5 — дома с пристройками, усадьбы, сады, рынки, лабиринты, лагеря, пещеры. 0.47: 4 — вода болот, джунглей и прудов плавно сходит на нет у края биома. 0.46: 3 — реки без обрывов, трава и поля по биому, мостки через болото, высадка на сушу. 2 — города (0.45), 1 — 0.42
+const FX = 6; // 0.49: 6 — размер города и деревни по карте и свой у каждого, кварталы сетки, малые карты. 0.48: 5 — дома с пристройками, усадьбы, сады, рынки, лабиринты, лагеря, пещеры. 0.47: 4 — вода болот, джунглей и прудов плавно сходит на нет у края биома. 0.46: 3 — реки без обрывов, трава и поля по биому, мостки через болото, высадка на сушу. 2 — города (0.45), 1 — 0.42
 const HEX_H = HEX.size * 2 / Math.sqrt(3);
 const unloading = new Set(); // сцены, которые удаляем сами или вручную — убитых при этом не записываем
 const models = new Map();    // модели карт по id сцены (на каждом клиенте считаются из сида)
@@ -193,6 +193,7 @@ function syncLayer() {
 
 // Мегаполис ли город на гексе: у посещённых — как запомнено, у новых — по настройке (старые посещённые гексы — обычные города)
 // 0.46: заброшенные мегаполисы — часть мегаполисов в руинах (настройка «Заброшенные мегаполисы»)
+const MAP_N = { "2500": 500, "1250": 250, "625": 125 };
 const MEGA_RUIN = { none: 0, rare: 0.15, normal: 0.3, many: 0.5 };
 function ruinedAt(col, row, kind, seed) {
   if (isRuined(col, row, kind, seed)) return true;
@@ -305,7 +306,7 @@ function modelFor(scene) {
   m = f.type === "dungeon"
     ? (f.layout >= 5 ? buildDungeon5({ ...f.dgen, seed: f.seed, col: f.col, row: f.row, floor: f.floor ?? 1, fx: f.fx ?? 0 }) : buildDungeon(seeded(f.col, f.row, f.seed + 7)))
     : buildLocal({ seed: f.seed, col: f.col, row: f.row, wx: f.wx, wy: f.wy, kind: f.poi ?? "wild", layout: f.layout, ruined: f.ruined, blight: f.blight, dead: f.dead, haunt: f.haunt, feyLevel: f.feyLevel, fey: f.fey, mix: f.mix, windows: !!f.win,
-      ...(f.layout >= 5 ? { hex: f.hexInfo, wealth: f.wealth, deco: f.deco, ports: f.ports, struct: f.struct, siege: f.siege, fx: f.fx ?? 0, mega: !!f.mega } : {}) });
+      ...(f.layout >= 5 ? { hex: f.hexInfo, wealth: f.wealth, deco: f.deco, ports: f.ports, struct: f.struct, siege: f.siege, fx: f.fx ?? 0, mega: !!f.mega } : {}), ...(f.n ? { N: f.n } : {}) });
   if (f.type === "local") applyBuilds(m, readHex(`h:${f.hex}`).builds); // постройки героев (0.44)
   bridgeStyle(m);
   models.set(scene.id, m);
@@ -614,8 +615,9 @@ async function getHexScene(world, col, row) {
   }
   await mutate(`h:${key}`, st => { st.gen = { seed, blight, haunt, feyLevel: fl, mix, poi: kind, layout, ...v5, ...(mega ? { mega } : {}), ...(megaRuin ? { megaRuin } : {}) }; });
   await pg.to("land");
+  const nMap = layout >= 5 ? MAP_N[game.settings.get(ID, "mapSize")] ?? 500 : 500; // 0.49: размер карты гекса (2500 / 1250 / 625 футов)
   const model = buildLocal({ seed, col, row, wx, wy, kind: kind ?? "wild", layout, ruined, blight, dead, haunt, feyLevel: fl, fey, mix, windows: true,
-    ...(layout >= 5 ? { hex: v5.hexInfo, wealth: v5.wealth, deco: v5.deco, ports: v5.ports, struct: v5.struct, siege: v5.siege, fx: FX, mega } : {}) });
+    ...(layout >= 5 ? { hex: v5.hexInfo, wealth: v5.wealth, deco: v5.deco, ports: v5.ports, struct: v5.struct, siege: v5.siege, fx: FX, mega } : {}), ...(nMap !== 500 ? { N: nMap } : {}) });
   applyBuilds(model, readHex(`h:${key}`).builds); // постройки героев остаются и после удаления сцены
   await pg.to("struct");
   const size = LOCAL.size, N = model.N, mid = N >> 1;
@@ -625,7 +627,7 @@ async function getHexScene(world, col, row) {
     padding: 0, tokenVision: true, environment: { globalLight: { enabled: true } }, navigation: true, ownership: { default: 2 },
     ...(fogColors(model) ? { fog: { colors: { unexplored: fogColors(model).unexplored } } } : {}),
     grid: { type: CONST.GRID_TYPES.SQUARE, size, distance: 5, units: "ft" },
-    flags: { [ID]: { type: "local", sightV: 1, win: true, winV: 1, fogV: 1, cliffV: 2, v: V, fx: FX, mega: !!model.mega, layout, ...v5, ruined, blight, dead, haunt, feyLevel: fl, fey, mix, seed, hex: key, col, row, wx, wy, poi: kind, biome: model.biome, world: world.id,
+    flags: { [ID]: { type: "local", sightV: 1, win: true, winV: 1, fogV: 1, cliffV: 2, v: V, fx: FX, mega: !!model.mega, ...(nMap !== 500 ? { n: nMap } : {}), layout, ...v5, ruined, blight, dead, haunt, feyLevel: fl, fey, mix, seed, hex: key, col, row, wx, wy, poi: kind, biome: model.biome, world: world.id,
       start: [model.start[0] * size, model.start[1] * size],
       door: kind === "dungeon" ? (model.door ? [model.door[0] * size, model.door[1] * size] : [mid * size, (mid + 3) * size]) : model.dive && game.settings.get(ID, "underwater") ? [model.dive[0] * size, model.dive[1] * size] : null,
       dive: !!(model.dive && kind !== "dungeon" && game.settings.get(ID, "underwater")) } }
@@ -785,7 +787,7 @@ async function populateWild(scene, model, key, seed) {
   const size = scene.grid.size, danger = DANGER[game.settings.get(ID, "danger")];
   const calm = Math.max(0.25, partyLevel() / 3) * danger, max = Math.max(0.25, worldLevel() / 3) * danger; // травоядные и нейтральные идут по отряду, хищники по уровню мира
   const px = s => ({ ...s, x: s.x * size, y: s.y * size }), place = wildKey(model), lvl = worldLevel();
-  const slots = animalSlots(model, seeded(model.start[0], model.start[1], seed + 21), game.settings.get(ID, "animalGroups"),
+  const slots = animalSlots(model, seeded(model.start[0], model.start[1], seed + 21), model.N < 500 ? Math.max(1, Math.round(game.settings.get(ID, "animalGroups") * (model.N >= 250 ? 0.6 : 0.35))) : game.settings.get(ID, "animalGroups"), // 0.49: на малой карте меньше групп
     Math.max(...Object.values(groupSizes()).flat())).map(px);
   const share = PREDATORS[game.settings.get(ID, "predators")]; // undefined = как получится
   await spawnSlots(scene, key, slots, { seed, disposition: -1, onProgress: (d, t) => progress?.part_(d, t),

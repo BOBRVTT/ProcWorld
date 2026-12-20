@@ -1,6 +1,7 @@
 // ProcWorld © 2026 BOBRVTT. Все права защищены / All rights reserved. См. LICENSE.
 // Строительство (0.44): окно, разметка места на карте, оплата, доход построек и шпаргалка мастера.
 // Карта постройки — buildmap.js. Всё, что меняет мир (стены, состояние, предметы), выполняет мастер: игроки шлют запрос.
+import { walletCp, payCp, addCoins, customItem, chestType, chestSystem } from "./sys.js";
 import { ID, esc, report } from "./core.js";
 import { readHex, mutate } from "./life.js";
 import { PRESETS, CATS, RES, dims, checkPlace, applyBuilds, units, dayYield, parseRes, resText } from "./buildmap.js";
@@ -258,7 +259,7 @@ async function place(scene, key, user, actor, { b, mode, userId }) {
   }
   const rec = { id: foundry.utils.randomID(), v: 2, p: b.p, name: P.name, owner: actor?.id ?? null, by: user.id, day: dayNow(), stock: {},
     ...(mode !== "free" && actor ? { paid: { mode, actor: actor.id, gold: mode === "gold" ? cost.gold : 0, res: mode === "res" ? cost.res : null } } : {}),
-    ...(P.kind === "line" ? { pts: b.pts.map(([x, y]) => [x | 0, y | 0]) } : { x: b.x | 0, y: b.y | 0, face: b.face ?? "S" }) };
+    ...(P.kind === "line" ? { pts: b.pts.map(([x, y]) => [x | 0, y | 0]) } : { x: b.x | 0, y: b.y | 0, face: b.face ?? "S", var: Math.floor(Math.random() * 1e9) }) }; // 0.49: var — свой вид у каждой постройки
   await mutate(key, st => { (st.builds ??= []).push(rec); });
   // стены новой постройки — сразу на сцену (остальное нарисует обновлённая карта)
   const w0 = m.walls.length; applyBuilds(m, [rec]);
@@ -293,16 +294,11 @@ async function demolish(scene, key, id, rec) {
 function refreshAll(sceneId) { sock({ act: "build", op: "refresh", sceneId }); setTimeout(() => { api.refresh(sceneId); refreshWindow(); }, 300); }
 
 // ---------------------------------------------------------------- Оплата и склад
-async function payGold(actor, gold) {
-  const c = actor.system?.currency; if (!c) return "кошелька";
-  const rate = { pp: 1000, gp: 100, ep: 50, sp: 10, cp: 1 };
-  let total = Object.entries(rate).reduce((s, [k, r]) => s + (Number(c[k]) || 0) * r, 0);
+async function payGold(actor, gold) { // 0.49: кошелёк по игровой системе (sys.js)
+  const total = walletCp(actor); if (total === null) return "кошелька";
   const need = Math.round(gold * 100);
   if (total < need) return `${Math.ceil((need - total) / 100)} зм`;
-  let rest = total - need; const out = {};
-  out.pp = Math.min(Number(c.pp) || 0, Math.floor(rest / 1000)); rest -= out.pp * 1000;
-  out.gp = Math.floor(rest / 100); rest -= out.gp * 100; out.ep = 0; out.sp = Math.floor(rest / 10); out.cp = rest - out.sp * 10;
-  await actor.update({ "system.currency": out });
+  await payCp(actor, need);
   return "";
 }
 const resItems = (actor, k) => actor.items.filter(i => i.flags?.[ID]?.res === k || RES[k].words.some(w => i.name.toLowerCase().includes(w)));
@@ -320,9 +316,8 @@ async function payRes(actor, res) {
   return "";
 }
 async function addGold(actor, gold) {
-  const c = actor.system?.currency; if (!c) return;
   const gp = Math.floor(gold), sp = Math.round((gold - gp) * 10);
-  await actor.update({ "system.currency.gp": (Number(c.gp) || 0) + gp, "system.currency.sp": (Number(c.sp) || 0) + sp });
+  await addCoins(actor, { gp, sp });
 }
 async function giveRes(actor, stock) {
   const upd = [], add = [];
@@ -330,7 +325,7 @@ async function giveRes(actor, stock) {
     if (!n || !RES[k]) continue;
     const have = actor.items.find(i => i.flags?.[ID]?.res === k);
     if (have) upd.push({ _id: have.id, "system.quantity": qty(have) + n });
-    else add.push({ name: RES[k].name, type: "loot", img: "icons/svg/item-bag.svg", system: { quantity: n, price: { value: RES[k].price, denomination: "gp" } }, flags: { [ID]: { res: k } } });
+    else { const it = customItem(RES[k].name, "loot", { quantity: n, gp: RES[k].price }); delete it._id; it.img = "icons/svg/item-bag.svg"; it.flags = { [ID]: { res: k } }; add.push(it); }
   }
   if (upd.length) await actor.updateEmbeddedDocuments("Item", upd);
   if (add.length) await actor.createEmbeddedDocuments("Item", add);
@@ -378,8 +373,8 @@ async function chestActor(b) {
   if (owner) for (const [u, lvl] of Object.entries(owner.ownership ?? {})) if (u !== "default" && lvl >= 3) own[u] = 3;
   if (b.by && !own[b.by]) own[b.by] = 3;
   const dir = game.folders.find(f => f.type === "Actor" && f.getFlag(ID, "buildChests")) ?? await Folder.create({ name: "Сундуки построек", type: "Actor", flags: { [ID]: { buildChests: true } } });
-  return Actor.create({ name: `Сундук: ${b.name ?? PRESETS[b.p]?.name ?? b.p}`, type: "npc", img: CHEST_IMG, folder: dir.id, ownership: own,
-    system: { attributes: { hp: { value: 10, max: 10 } } },
+  return Actor.create({ name: `Сундук: ${b.name ?? PRESETS[b.p]?.name ?? b.p}`, type: chestType(), img: CHEST_IMG, folder: dir.id, ownership: own,
+    system: chestSystem(10),
     prototypeToken: { actorLink: true, disposition: 0, width: 1, height: 1, texture: { src: CHEST_IMG } }, flags: { [ID]: { buildChest: b.id } } });
 }
 // Склад всех построек с доходом — в их сундуки (только мастер)

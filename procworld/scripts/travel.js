@@ -2,6 +2,7 @@
 // Путешествие по карте мира: 1 гекс = N миль (настройка). Когда отряд переходит в соседний гекс, мастер получает
 // сообщение о пройденном пути и провизии, иногда — случайное событие. Модуль никого не двигает и ничего не решает
 // за игроков: всё только для мастера (шёпот), списание провизии — по кнопке.
+import { isDnd } from "./sys.js";
 import { ID, report, esc, setting } from "./core.js";
 import { seeded, pick } from "./rng.js";
 import { groupOf5 } from "./gen.js";
@@ -119,7 +120,7 @@ export async function consume(ids, food, water) {
       const items = actor.items.filter(i => re.test(i.name) || (re === FOOD && i.system?.type?.value === "food"));
       for (const it of items) {
         if (left <= 0) break;
-        const usesMode = re === WATER && it.system?.uses?.max;
+        const usesMode = re === WATER && isDnd() && it.system?.uses?.max;
         if (usesMode) { // бурдюк с зарядами
           const spent = it.system.uses.spent ?? 0, max = it.system.uses.max, take = Math.min(left, max - spent);
           if (take > 0) { await it.update({ "system.uses.spent": spent + take }); left -= take; }

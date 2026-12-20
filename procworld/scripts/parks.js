@@ -102,13 +102,18 @@ function hedgeMaze(m, x0, y0, k, r) {
 
 // ---------------------------------------------------------------- размещение зелени в поселении
 // kind: village | city | mega. Вызывается ДО жилых домов, чтобы сады получили место.
-export function greens(m, cx, cy, r0, r1, kind) {
+export function greens(m, cx, cy, r0, r1, kind, size = 0) {
   if (!(m.fx >= 5) || (m.base !== undefined && m.base !== T.grass)) return; // в пустыне, снегах, на пепле садов нет
+  if (r1 <= r0) return 0;
   const r = seeded(cx, cy, m.seed + 4848);
-  const plan = kind === "mega" ? ["maze", "formal", "formal", "park", "park", "park", "formal", "park"] : kind === "city" ? [r() < 0.55 ? "maze" : "park", "formal", "park"] : [r() < 0.6 ? "formal" : "park"];
+  let plan = kind === "mega" ? ["maze", "formal", "formal", "park", "park", "park", "formal", "park"] : kind === "city" ? [r() < 0.55 ? "maze" : "park", "formal", "park"] : [r() < 0.6 ? "formal" : "park"];
+  if (size > 0 && kind !== "village") { // 0.49: садов столько, сколько позволяет величина города
+    const n = Math.max(1, Math.min(kind === "mega" ? 9 : 5, Math.round(size / (kind === "mega" ? 26 : 40))));
+    plan = Array.from({ length: n }, (_, i) => plan[i] ?? (i % 2 ? "park" : "formal"));
+  }
   let made = 0;
   for (const what of plan) {
-    const k = what === "maze" ? (kind === "mega" ? 9 : 7) : 0;
+    const k = what === "maze" ? (kind === "mega" ? (size && size < 120 ? 7 : 9) : size && size < 70 ? 5 : 7) : 0;
     const W = what === "maze" ? 3 * k + 1 : what === "formal" ? (kind === "village" ? 17 : 21 + 2 * (r() * 3 | 0)) : between(r, 22, 32), H = what === "park" ? between(r, 18, 26) : W;
     for (let n = 0; n < 400; n++) {
       const a = r() * TAU, d = r0 + r() * (r1 - r0), x = Math.round(cx + Math.cos(a) * d - W / 2), y = Math.round(cy + Math.sin(a) * d - H / 2);

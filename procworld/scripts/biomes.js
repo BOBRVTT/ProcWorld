@@ -198,7 +198,7 @@ export function cliffWalls(m) {
     flush();
   }
   m.cliffs = kept;
-  for (const c of kept) if (c.steep && !c.coast && Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]) > 0.4) m.walls.push({ c: [...c.a, ...c.b].map(v => Math.round(v * 10) / 10), door: 0, cliff: true, down: [c.nx, c.ny] });
+  for (const c of kept) if (c.steep && !c.coast && Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]) > 0.4) { const q = [...c.a, ...c.b].map(v => Math.round((N < 500 ? Math.max(0, Math.min(N, v)) : v) * 10) / 10); if (Math.hypot(q[2] - q[0], q[3] - q[1]) > 0.3) m.walls.push({ c: q, door: 0, cliff: true, down: [c.nx, c.ny] }); } // 0.49: на малых картах — не за краем
   markCliffs(m);
 }
 

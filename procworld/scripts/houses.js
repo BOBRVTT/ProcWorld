@@ -5,7 +5,7 @@ export function houseMat(b, m) {
   if (b.pid >= 0 && m.blds?.[b.pid]) b = m.blds[b.pid]; // 0.48: пристройка — из того же материала, что и дом
   if (b.castle || b.role === "keep" || b.role === "tower") return "stone";
   const g = m.biome5 ?? m.biome, w = m.wealth ?? (m.kind === "city" ? 4 : 3);
-  const r = ((((b.x * 73856093) ^ (b.y * 19349663) ^ 0x5bd1e995) >>> 0) % 1000) / 1000;
+  const r = b.matR ?? ((((b.x * 73856093) ^ (b.y * 19349663) ^ 0x5bd1e995) >>> 0) % 1000) / 1000; // 0.49: у постройки героев — свой случайный материал
   if (["temple", "barracks"].includes(b.role)) return "stone";
   if (b.role === "forge") return r < 0.6 ? "stone" : "wood";
   if (g === "desert") return r < 0.72 ? "clay" : "stone";

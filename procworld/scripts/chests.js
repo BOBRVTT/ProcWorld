@@ -1,6 +1,7 @@
 // ProcWorld © 2026 BOBRVTT. Все права защищены / All rights reserved. См. LICENSE.
 // Контейнеры с добычей: сундуки, окованные ларцы, брошенные рюкзаки, мешки, ящики, бочки, останки и скрытые тайники.
 // Каждый — актор в папке «Сундуки и лут» своего места, на токене нарисованная текстура (assets/containers).
+import { isDnd, itemIndexFields, priceGp, rarityOf, withCoins, chestType, chestSystem, passiveSearch } from "./sys.js";
 import { seeded, hashStr, between, pick } from "./rng.js";
 import { chestCell } from "./art.js";
 import { T } from "./gen.js";
@@ -108,9 +109,9 @@ export function containerSpots(m, seed, kind) {
 // Старый набор для сундуков: недорогие обычные вещи
 async function chestLoot(rand, rich) {
   const index = [];
-  for (const pack of selectedPacks("Item")) for (const e of await pack.getIndex({ fields: ["system.price", "system.rarity"] })) index.push({ ...e, pack });
-  const gold = e => (e.system?.price?.value ?? 0) * ({ cp: 0.01, sp: 0.1, ep: 0.5, pp: 10 }[e.system?.price?.denomination] ?? 1);
-  const pool = index.filter(e => ["consumable", "loot", "tool", "equipment"].includes(e.type) && !e.system?.rarity && gold(e) > 0 && gold(e) <= [0, 1, 3, 6, 10][rich]);
+  for (const pack of selectedPacks("Item")) for (const e of await pack.getIndex({ fields: itemIndexFields() })) index.push({ ...e, pack });
+  const gold = e => priceGp(e), kinds = isDnd() ? ["consumable", "loot", "tool", "equipment"] : ["consumable", "loot", "tool", "equipment", "treasure", "gear"]; // 0.49: и для других систем
+  const pool = index.filter(e => kinds.includes(e.type) && !rarityOf(e) && gold(e) > 0 && gold(e) <= [0, 1, 3, 6, 10][rich]);
   if (!pool.length) return [];
   const out = [];
   for (let n = between(rand, rich > 1 ? 1 : 0, rich > 2 ? 3 : 2); n > 0; n--) {
@@ -145,11 +146,11 @@ export async function spawnChests(scene, m, key, seed, kind) {
       const parent = await placeFolder(key);
       dir ??= game.folders.find(f => f.type === "Actor" && f.getFlag(ID, "loot") === key)
         ?? await Folder.create({ name: "Сундуки и лут", type: "Actor", folder: parent, flags: { [ID]: { loot: key } } });
-      const rand = seeded(hashStr(flag), n, seed), got = await contents(c, rand);
+      const rand = seeded(hashStr(flag), n, seed), raw = await contents(c, rand), got = await withCoins(raw.items, raw.currency);
       for (const it of got.items) delete it._id;
       actor = await Actor.create({
-        name: `${info.name} ${c.name} №${n + 1}`, type: "npc", img: img(c.type), folder: dir.id, items: got.items,
-        system: { currency: got.currency, attributes: { hp: { value: 10, max: 10 } } },
+        name: `${info.name} ${c.name} №${n + 1}`, type: chestType(), img: img(c.type), folder: dir.id, items: got.items,
+        system: { ...got.system, ...chestSystem(10) },
         prototypeToken: { actorLink: true, disposition: 0, width: 1, height: 1, texture: { src: img(c.type), scaleX: info.scale, scaleY: info.scale } },
         ownership: { default: 0 }, flags: { [ID]: { chest: flag } }
       });
@@ -179,7 +180,7 @@ export async function checkStashes(scene) {
     for (const h of heroes) {
       const hc = centre(h, size), d = Math.hypot(hc.x - sc.x, hc.y - sc.y) / size;
       if (d > 3.2 || CONFIG.Canvas.polygonBackends.sight.testCollision(hc, sc, { type: "sight", mode: "any" })) continue;
-      const skills = h.actor.system?.skills, passive = Math.max(Number(skills?.prc?.passive ?? 10), Number(skills?.inv?.passive ?? 10));
+      const passive = passiveSearch(h.actor);
       if (passive >= dc) { finder = h; break; }
       if (d <= 1.6) { close = true; if ((searching.get(s.id) ?? 0) >= 30 && passive + 10 >= dc) { finder = h; break; } }
     }

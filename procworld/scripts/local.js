@@ -17,6 +17,17 @@ import { greens, markets5, roadsideMarket, hedgeWalls } from "./parks.js";
 import { wildExtras5 } from "./caves.js";
 
 export const CELLS = 500;
+// 0.49 (fx ≥ 6): размах деревни (1 — как на прежней карте 500×500)
+export function villageF(m) {
+  if (!(m.fx >= 6)) return 1;
+  const [lo, hi] = m.N >= 500 ? [0.75, 1.3] : m.N >= 250 ? [0.6, 0.95] : [0.42, 0.6];
+  return lo + (hi - lo) * (m.sz ?? 0.5);
+}
+// 0.49 (fx ≥ 6): радиус города под размер карты; m.sz — величина поселения, у каждого своя
+export function cityR(m, mega = false) {
+  const mid = m.N >> 1, [lo, hi] = mega ? (m.N >= 500 ? [0.7, 0.82] : m.N >= 250 ? [0.76, 0.84] : [0.8, 0.86]) : (m.N >= 500 ? [0.32, 0.6] : m.N >= 250 ? [0.46, 0.7] : [0.66, 0.8]);
+  return Math.round(mid * (lo + (hi - lo) * (m.sz ?? 0.5)));
+}
 const BUILDABLE = new Set([T.grass, T.forest, T.dirt, T.desert, T.sand, T.meadow, T.garden, T.snow, T.ash, T.deadwood, T.feygrass, T.feywood,
   T.mud, T.mire, T.jungle, T.conifer, T.scorched, T.basalt, T.cinder]); // новые типы встречаются только на новых картах
 const WATERISH = new Set([T.water, T.river, T.stream]);
@@ -283,19 +294,28 @@ function farms(m, rand, count, rMin, rMax, withBarn) {
 // ------------------------------------------------------------------ ГОРОД
 function buildCity(m, rand) {
   const N = m.N, mid = N >> 1;
-  const S = pick(rand, [20, 22, 24]), W = 4 * S + 7, a = mid - W, b = mid + W, g = 5;
+  const S = pick(rand, [20, 22, 24]), g = 5;
+  let KX = 4, KY = 4;
+  if (m.fx >= 6) { // 0.49: число кварталов по каждой оси — своё у каждого города и не больше, чем помещается на карте
+    const kmax = Math.max(3, Math.min(5, Math.floor((mid * 0.62 - 7) / S))), lo = m.sz > 0.6 ? Math.min(kmax, 4) : 3;
+    KX = between(rand, lo, kmax); KY = between(rand, 3, kmax);
+  }
+  const WX = KX * S + 7, WY = KY * S + 7, ax = mid - WX, bx = mid + WX, ay = mid - WY, by = mid + WY, W = Math.max(WX, WY), a = Math.min(ax, ay), b = Math.max(bx, by);
   m.W = W; m.gateGap = g;
 
   // загородные дороги от ворот до края карты
   const ex = makeStreet(m, "x", 4, 16, m.seed + 11), ey = makeStreet(m, "y", 4, 16, m.seed + 12);
-  for (const st of [ex, ey]) for (let i = 0; i < N; i++) st.off[i] = Math.round(st.off[i] * Math.max(0, Math.min(1, (Math.abs(i - mid) - W) / 40)));
-  for (const st of [ex, ey]) { street.draw(m, st, 0, a - 1); street.draw(m, st, b + 1, N - 1); }
+  for (const st of [ex, ey]) { const Ws = st === ex ? WX : WY; for (let i = 0; i < N; i++) st.off[i] = Math.round(st.off[i] * Math.max(0, Math.min(1, (Math.abs(i - mid) - Ws) / 40))); }
+  for (const st of [ex, ey]) { const [p0, p1] = st === ex ? [ax, bx] : [ay, by]; street.draw(m, st, 0, p0 - 1); street.draw(m, st, p1 + 1, N - 1); }
 
-  // линии улиц внутри стен: главные оси, обычные переулки и кольцевая
-  const lines = [];
-  for (let k = -4; k <= 4; k++) lines.push({ p: mid + k * S, w: k === 0 ? 6 : 3 });
-  for (const l of lines) {
-    for (let t = a + 1; t < b; t++) { m.brush(l.p, t, l.w); m.brush(t, l.p, l.w); }
+  // линии улиц внутри стен: главные оси, обычные переулки и кольцевая (LX — вертикальные, LY — горизонтальные)
+  const LX = [], LY = [];
+  for (let k = -KX; k <= KX; k++) LX.push({ p: mid + k * S, w: k === 0 ? 6 : 3 });
+  for (let k = -KY; k <= KY; k++) LY.push({ p: mid + k * S, w: k === 0 ? 6 : 3 });
+  const lines = LX;
+  for (let i = 0; i < Math.max(LX.length, LY.length); i++) {
+    const lx = LX[i], ly = LY[i];
+    for (let t = a + 1; t < b; t++) { if (lx && t > ay && t < by) m.brush(lx.p, t, lx.w); if (ly && t > ax && t < bx) m.brush(t, ly.p, ly.w); }
   }
   // площадь в центре
   const P = S - 3;
@@ -311,10 +331,10 @@ function buildCity(m, rand) {
   m.places.market = [mid, mid];
 
   // кварталы
-  const xs = lines.map(l => l.p), blocks = [];
-  for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < xs.length - 1; j++) {
-    const hw = k => (lines[k].w >> 1) + 1;
-    const x0 = xs[i] + hw(i) + 1, x1 = xs[i + 1] - hw(i + 1) - 1, y0 = xs[j] + hw(j) + 1, y1 = xs[j + 1] - hw(j + 1) - 1;
+  const xs = LX.map(l => l.p), ys = LY.map(l => l.p), blocks = [];
+  for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+    const hwX = k => (LX[k].w >> 1) + 1, hwY = k => (LY[k].w >> 1) + 1;
+    const x0 = xs[i] + hwX(i) + 1, x1 = xs[i + 1] - hwX(i + 1) - 1, y0 = ys[j] + hwY(j) + 1, y1 = ys[j + 1] - hwY(j + 1) - 1;
     const cx = (x0 + x1) / 2 - mid, cy = (y0 + y1) / 2 - mid;
     blocks.push({ i, j, x0, y0, x1, y1, cx, cy, d: Math.hypot(cx, cy), kind: "houses" });
   }
@@ -340,14 +360,14 @@ function buildCity(m, rand) {
   if (tavern) { m.npc.push({ role: "folk", job: "tavern", x: tavern.x + 4, y: tavern.y + 4 }, { role: "folk", job: "cook", x: tavern.x + 7, y: tavern.y + 5 }); }
   const forge = special(takeBlock(free.sort((p, q) => p.d - q.d).slice(4)), "forge", 9, 8, {});
   if (forge) { m.fill(forge.x + 2, forge.y + 2, 2, 2, T.fire, true); m.npc.push({ role: "folk", job: "smith", x: forge.out[0], y: forge.out[1] }); }
-  const north = free.filter(bl => bl.j <= 1 && (bl.i === 3 || bl.i === 4));
+  const north = free.filter(bl => bl.j <= 1 && (bl.i === KX - 1 || bl.i === KX));
   const barracks = special(takeBlock(north), "barracks", 15, 8, { floor: T.floor2 });
   if (barracks) for (let n = 0; n < 3; n++) m.npc.push({ role: "guard", x: barracks.x + 3 + n * 5, y: barracks.y + 3 });
 
   // замок в одном из углов
   const corner = pick(rand, [[0, 0], [1, 0], [0, 1], [1, 1]]), cxs = corner[0] ? 1 : -1, cys = corner[1] ? 1 : -1;
   const kw = 34, kh = 28;
-  const kx = cxs < 0 ? a + 10 : b - 10 - kw, ky = cys < 0 ? a + 10 : b - 10 - kh;
+  const kx = cxs < 0 ? ax + 10 : bx - 10 - kw, ky = cys < 0 ? ay + 10 : by - 10 - kh;
   for (const bl of blocks) if (bl.x1 > kx - 3 && bl.x0 < kx + kw + 3 && bl.y1 > ky - 3 && bl.y0 < ky + kh + 3) bl.kind = "keep";
   m.fill(kx, ky, kw, kh, T.cwall, true); m.fill(kx + 2, ky + 2, kw - 4, kh - 4, T.floor2, true);
   const gx = kx + (kw >> 1) - 2, gy = cys < 0 ? ky + kh - 2 : ky; // ворота замка смотрят к центру города
@@ -377,9 +397,9 @@ function buildCity(m, rand) {
   }
 
   // стена с воротами и башнями
-  for (const [x1, y1, x2, y2] of [[a, a, b, a], [a, b, b, b], [a, a, a, b], [b, a, b, b]]) {
+  for (const [x1, y1, x2, y2] of [[ax, ay, bx, ay], [ax, by, bx, by], [ax, ay, ax, by], [bx, ay, bx, by]]) {
     const flat = y1 === y2;
-    for (const [s, e] of [[a, mid - g], [mid + g, b]]) {
+    for (const [s, e] of flat ? [[ax, mid - g], [mid + g, bx]] : [[ay, mid - g], [mid + g, by]]) {
       const c = flat ? [s, y1, e, y1] : [x1, s, x1, e];
       m.wall(...c);
       const t = T.cwall;
@@ -394,19 +414,26 @@ function buildCity(m, rand) {
       m.fill(tx - 3, ty - 3, 6, 6, T.cwall, true);
     }
   }
-  for (const [x, y] of [[a, a], [b, a], [a, b], [b, b]]) m.fill(x - 4, y - 4, 8, 8, T.cwall, true);
+  for (const [x, y] of [[ax, ay], [bx, ay], [ax, by], [bx, by]]) m.fill(x - 4, y - 4, 8, 8, T.cwall, true);
   for (const [x, y] of m.gates) { m.npc.push({ role: "guard", x, y: y + (y < mid ? 3 : -2) }); }
 
   // поля и усадьбы за стенами
-  farms(m, rand, 9, W + 14, W + 85, true);
+  if (m.fx >= 6) farms(m, rand, Math.max(3, Math.round(9 * m.N / 500)), W + 14, Math.min(W + 85, Math.round(mid * 1.35)), true);
+  else farms(m, rand, 9, W + 14, W + 85, true);
   // горожане на улицах
   for (let n = 0; n < 24; n++) {
+    if (m.fx >= 6) {
+      const vert = rand() < 0.5, l = pick(rand, vert ? LX : LY), t = vert ? ay + 4 + Math.floor(rand() * (2 * WY - 8)) : ax + 4 + Math.floor(rand() * (2 * WX - 8));
+      const [x, y] = vert ? [l.p, t] : [t, l.p];
+      if (m.at(x, y) === T.road || m.at(x, y) === T.plaza) m.npc.push({ role: "folk", x, y });
+      continue;
+    }
     const l = pick(rand, lines), t = a + 4 + Math.floor(rand() * (2 * W - 8));
     const [x, y] = rand() < 0.5 ? [l.p, t] : [t, l.p];
     if (m.at(x, y) === T.road || m.at(x, y) === T.plaza) m.npc.push({ role: "folk", x, y });
   }
-  m.start = m.nearestLand(mid, b + 9);
-  m.cityBounds = [a, b];
+  m.start = m.nearestLand(mid, by + 9);
+  m.cityBounds = [a, b]; m.cityRect = [ax, ay, bx, by];
 }
 
 // Дома по периметру квартала лицом к улице
@@ -437,11 +464,12 @@ function fillArea(m, bl, rand, types) {
 function buildVillage(m, rand) {
   const N = m.N, mid = N >> 1, axisMain = rand() < 0.5 ? "x" : "y";
   const main = makeStreet(m, axisMain, 4, 18, m.seed + 21);
-  const crossAt = mid + between(rand, -26, 26);
+  const F = villageF(m), fs = v => Math.round(v * F);
+  const crossAt = mid + between(rand, -fs(26), fs(26));
   const cross = makeStreet(m, axisMain === "x" ? "y" : "x", 3, 8, m.seed + 22);
   cross.mid = crossAt;
   street.draw(m, main, 0, N - 1);
-  street.draw(m, cross, mid - 75, mid + 75);
+  street.draw(m, cross, mid - fs(75), mid + fs(75));
   const [cx, cy] = street.at(main, crossAt);
   // деревенская площадь с колодцем (дороги не затираем)
   for (let j = -6; j < 6; j++) for (let i = -8; i < 8; i++) {
@@ -469,11 +497,12 @@ function buildVillage(m, rand) {
     if (!inn) { const tw = 11, td = 8; inn = place(st, side, s, tw, td, { role: "tavern" }); if (inn) { m.places.tavern = [inn.x + 5, inn.y + 4]; m.npc.push({ role: "folk", job: "tavern", x: inn.x + 4, y: inn.y + 4 }, { role: "folk", job: "cook", x: inn.x + 7, y: inn.y + 4 }); continue; } }
     if (!chapel) { chapel = place(st, side, s, 7, 6, { role: "temple", floor: T.floor2 }); if (chapel) { m.places.temple = [chapel.x + 3, chapel.y + 3]; m.npc.push({ role: "priest", job: rand() < 0.5 ? "volkhv" : "priest", x: chapel.x + 3, y: chapel.y + 3 }); } }
   }
-  greens(m, cx, cy, 16, 60, "village"); // 0.48
+  greens(m, cx, cy, Math.min(16, fs(16)), fs(60), "village"); // 0.48
   // дома вдоль главной улицы и переулка
-  const target = between(rand, 15, 22);
+  const target = m.fx >= 6 ? Math.max(6, Math.round(between(rand, 15, 22) * F * F)) : between(rand, 15, 22);
+  const reach = m.fx >= 6 ? fs(150) : N; // 0.49: деревня тянется вдоль дороги не дальше своего размаха
   for (const st of [main, cross]) for (const side of [-1, 1]) {
-    for (let s = st === cross ? mid - 70 : 6; s < (st === cross ? mid + 70 : N - 14);) {
+    for (let s = st === cross ? mid - fs(70) : Math.max(6, mid - reach); s < (st === cross ? mid + fs(70) : Math.min(N - 14, mid + reach));) {
       let w = between(rand, 8, 11), depth = between(rand, 6, 7), manor = false;
       if (m.fx >= 5) ({ w, h: depth, manor = false } = houseDims(m, rand, w, depth));
       if (m.houses < target + 2 && rand() > 0.15) {
@@ -497,9 +526,10 @@ function buildVillage(m, rand) {
       }
     }
   }
-  farms(m, rand, between(rand, 4, 7), 60, 130, true);
+  if (m.fx >= 6) farms(m, rand, Math.max(2, Math.round(between(rand, 4, 7) * F)), fs(60), Math.min(fs(130), Math.round(mid * 0.95)), true);
+  else farms(m, rand, between(rand, 4, 7), 60, 130, true);
   // жители на улицах
-  for (let n = 0; n < 8; n++) { const s = between(rand, 30, N - 30); const [x, y] = street.at(main, s); m.npc.push({ role: "folk", x, y }); }
+  for (let n = 0; n < 8; n++) { const s = m.fx >= 6 ? between(rand, Math.max(10, mid - reach), Math.min(N - 10, mid + reach)) : between(rand, 30, N - 30); const [x, y] = street.at(main, s); m.npc.push({ role: "folk", x, y }); }
   m.npc.push({ role: "guard", job: "guard", x: cx + 4, y: cy + 4 }, { role: "folk", job: "elder", x: cx + 2, y: cy + 3 });
 }
 function fillGarden(m, hb, rand) { // огородик за домом
@@ -573,7 +603,8 @@ export function buildLocal({ seed, col, row, wx, wy, kind, N = CELLS, layout = 1
   const mid = N >> 1;
   // Холодный биом: вокруг поселения лежит снег, а не трава (его ставят вместо травы при расчистке места под город)
   let snowy = 0, total = 0;
-  for (let y = mid - 120; y < mid + 120; y += 8) for (let x = mid - 120; x < mid + 120; x += 8) { total++; if (m.at(x, y) === T.snow) snowy++; }
+  const S1 = N / CELLS, sc = v => Math.round(v * S1); // 0.49: доля от карты 500×500 (на ней всё как прежде)
+  for (let y = mid - sc(120); y < mid + sc(120); y += 8) for (let x = mid - sc(120); x < mid + sc(120); x += 8) { total++; if (m.at(x, y) === T.snow) snowy++; }
   m.base = snowy > total * 0.5 ? T.snow : T.grass;
   const own = v5 ? groupOf5(hex.own) : null;
   m.own = own;
@@ -588,11 +619,12 @@ export function buildLocal({ seed, col, row, wx, wy, kind, N = CELLS, layout = 1
   m.snowy = m.base === T.snow;
   if (dead) { m.base = T.ash; m.snowy = false; m.dead = true; m.underT = undefined; }
   else if (fey) { m.base = T.feygrass; m.snowy = false; m.fey = true; m.underT = undefined; }
+  if (m.fx >= 6 && (kind === "city" || kind === "village")) m.sz = seeded(col, row, seed + 6100)(); // 0.49: величина поселения (0 — маленькое, 1 — большое)
   if (layout >= 4 && (kind === "city" || kind === "village")) { // пруды в черте поселения осушаем, иначе дороги упираются в воду
-    const R = v5 && waterSide(hex) >= 0 ? 0 : m.mega ? 240 : 130; // у моря воду не трогаем: там гавань
+    const R = v5 && waterSide(hex) >= 0 ? 0 : sc(m.mega ? 240 : 130); // у моря воду не трогаем: там гавань
     if (m.fx) drainPonds(m, mid, R); // без прямых срезов: озеро, большей частью лежащее в черте, осушается целиком, край — неровным кругом
     else for (let y = mid - R; y < mid + R; y++) for (let x = mid - R; x < mid + R; x++) if (m.at(x, y) === T.water) m.put(x, y, m.base);
-    const R2 = m.mega ? 235 : 110;
+    const R2 = sc(m.mega ? 235 : 110);
     if (b2) for (let y = mid - R2; y < mid + R2; y++) for (let x = mid - R2; x < mid + R2; x++) { const t = m.at(x, y); if (t === T.swampwater || t === T.bloodwater || t === T.lava) m.put(x, y, m.base); }
   }
   // река на гексе (для выбора стиля деревни и достатка)
@@ -614,9 +646,10 @@ export function buildLocal({ seed, col, row, wx, wy, kind, N = CELLS, layout = 1
       if (style === "harbor") m.harborDir = dirAngle(coast);
     } else style = layout > 1 ? pick(rand, m.snowy ? styles.filter(s => s !== "daboha") : styles) : "grid"; // песчаный оазис среди снегов не строим
     if (m.mega && !["radial", "rock", "harbor"].includes(style)) style = own === "mountain" ? "rock" : "radial"; // мегаполис — только круглые города
+    if (m.fx >= 6 && N < 250 && !["radial", "rock", "harbor"].includes(style)) style = own === "mountain" ? "rock" : "radial"; // 0.49: на маленькой карте сетка и овал не помещаются
     m.style = style;
     if (style === "grid") buildCity(m, rand);
-    else { const R = (style === "daboha" || style === "volcano" ? buildOvalCity : buildShapedCity)(m, rand, style); fieldsOf(() => farms(m, rand, 9, R + 35, R + 110, true)); }
+    else { const R = (style === "daboha" || style === "volcano" ? buildOvalCity : buildShapedCity)(m, rand, style); fieldsOf(() => m.fx >= 6 ? farms(m, rand, Math.max(3, sc(9)), R + 20, Math.max(R + 40, Math.min(R + 110, Math.round(mid * 1.35))), true) : farms(m, rand, 9, R + 35, R + 110, true)); }
     if (v5 && style === "harbor") harbor(m, rand, { wealth });
     if (m.fx >= 2 && m.ships) m.ships = m.ships.filter(s => { for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) if (m.at(Math.round(s.x) + i, Math.round(s.y) + j) === T.cwall) return false; return true; }); // корабли не на стене
   }
@@ -632,7 +665,7 @@ export function buildLocal({ seed, col, row, wx, wy, kind, N = CELLS, layout = 1
     if (style === "street") buildVillage(m, rand);
     else { // у новых стилей деревни полей не было: добавляем отдельным генератором, чтобы остальная раскладка не менялась
       buildNewVillage(m, rand, style);
-      const fr = seeded(col, row, seed + 55); fieldsOf(() => farms(m, fr, between(fr, 3, 5), 50, 120, false));
+      const fr = seeded(col, row, seed + 55), F = villageF(m); fieldsOf(() => m.fx >= 6 ? farms(m, fr, Math.max(2, Math.round(between(fr, 3, 5) * Math.min(1.2, F))), Math.round(50 * F), Math.min(Math.round(120 * F), Math.round(mid * 0.95)), false) : farms(m, fr, between(fr, 3, 5), 50, 120, false));
     }
     if (v5 && ports && (coast >= 0 || riverCells > 200)) { const c = m.places.well ?? [mid, mid]; fishingDocks(m, rand, c[0], c[1]); }
   }
@@ -661,7 +694,7 @@ export function buildLocal({ seed, col, row, wx, wy, kind, N = CELLS, layout = 1
   if (m.fx >= 5 && settled && !ruined && !dead) { // 0.48: рынки с навесами, придорожный торжок
     const r5 = seeded(col, row, seed + 5150);
     if (kind === "city") markets5(m, r5);
-    if (kind === "city" || r5() < 0.5) roadsideMarket(m, r5, mid, mid, kind === "city" ? Math.min(mid - 45, m.cityBounds ? (m.cityBounds[1] - mid) + 18 : 150) : 62);
+    if (kind === "city" || r5() < 0.5) roadsideMarket(m, r5, mid, mid, kind === "city" ? Math.min(mid - (m.fx >= 6 && N < 500 ? 8 : 45), m.cityBounds ? (m.cityBounds[1] - mid) + 18 : 150) : Math.round(62 * villageF(m)));
   }
   if (m.fx >= 5) hedgeWalls(m); // живая изгородь — непроходима и непрозрачна
   if (!m.start) m.start = m.nearestLand(mid, kind === "dungeon" ? mid + 8 : mid);

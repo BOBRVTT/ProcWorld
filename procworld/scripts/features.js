@@ -263,7 +263,7 @@ export function fishingDocks(m, rand, cx, cy) {
 export function openSea(m, rand) {
   const N = m.N;
   if (rand() < 0.3) { // остров
-    const cx = 100 + rand() * (N - 200), cy = 100 + rand() * (N - 200), R = 14 + rand() * 30;
+    const k = N / 500, cx = 100 * k + rand() * (N - 200 * k), cy = 100 * k + rand() * (N - 200 * k), R = (14 + rand() * 30) * Math.max(0.5, k); // 0.49: на маленькой карте всё в долях от 500
     for (let y = Math.floor(cy - R - 6); y <= cy + R + 6; y++) for (let x = Math.floor(cx - R - 6); x <= cx + R + 6; x++) {
       const a = Math.atan2(y - cy, x - cx), d = Math.hypot(x - cx, y - cy) / (R * (0.8 + 0.25 * Math.sin(a * 3 + cx) + 0.12 * Math.sin(a * 7 + cy)));
       if (d < 0.75) m.put(x, y, rand() < 0.35 ? T.forest : T.grass);
@@ -278,8 +278,8 @@ export function openSea(m, rand) {
 export function siegeEngines(m, rand) {
   const out = (m.siege ??= []), N = m.N, mid = N >> 1;
   if (!m.towers?.length && m.cityBounds) { // город-сетка: орудия на угловых башнях и у ворот
-    const [a, b] = m.cityBounds;
-    for (const [x, y] of [[a, a], [b, a], [a, b], [b, b]]) out.push({ x, y, ang: Math.atan2(y - mid, x - mid), type: rand() < 0.5 ? "catapult" : "ballista" });
+    const [a, b] = m.cityBounds, [ax, ay, bx, by] = m.cityRect ?? [a, a, b, b];
+    for (const [x, y] of [[ax, ay], [bx, ay], [ax, by], [bx, by]]) out.push({ x, y, ang: Math.atan2(y - mid, x - mid), type: rand() < 0.5 ? "catapult" : "ballista" });
     for (const g of m.gatehouses ?? []) for (const s of [-1, 1]) {
       const x = g.c[0] + (g.uy ? 0 : 0) + (g.ux === 0 ? s * (g.half + 0) : 0), y = g.c[1] + (g.ux !== 0 ? s * g.half : 0);
       if (rand() < 0.6) out.push({ x, y, ang: Math.atan2(g.uy, g.ux), type: "post" });
@@ -319,7 +319,7 @@ export function wildStructures5(m, rand, own, count) {
   for (let n = 0; n < count; n++) {
     const kind = pick(rand, kinds);
     for (let tries = 0; tries < 80; tries++) {
-      const x = between(rand, 50, N - 70), y = between(rand, 50, N - 70);
+      const x = between(rand, Math.round(50 * N / 500), N - Math.round(70 * N / 500) - (N < 500 ? 16 : 0)), y = between(rand, Math.round(50 * N / 500), N - Math.round(70 * N / 500) - (N < 500 ? 16 : 0));
       if (!m.canBuild(x, y, 16, 16, 3)) continue;
       const cx = x + 8, cy = y + 8, face = pick(rand, ["N", "S", "E", "W"]);
       switch (kind) {
