@@ -174,7 +174,7 @@ function syncLayer() {
   const scene = canvas.scene, f = scene?.flags?.[ID];
   if (!f?.type) return;
   try {
-    layer = new MapLayer();
+    layer = new MapLayer({ fast: game.settings.get(ID, "fastMap") });
     layer.attach();
     if (f.type === "world") {
       layer.setWorld({ scene, oc: f.oc, or: f.or, seed: f.seed, cols: HEX.cols, rows: HEX.rows, hexPos,

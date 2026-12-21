@@ -319,6 +319,8 @@ export const EN = {
 "По риску": "By risk",
 "Щедрые": "Generous",
 "Окно ProcWorld при запуске мира": "ProcWorld window at world start",
+"Быстрая отрисовка карты": "Fast map rendering",
+"Карта рисуется готовыми плитками, а не заново каждый кадр: FPS выше. Выключите, если карта отображается неправильно. Настройка своя у каждого игрока.": "The map is drawn from ready-made tiles instead of being redrawn every frame, which raises FPS. Turn it off if the map looks wrong. Each player has their own setting.",
 "Приветствие мастера: как настроить модуль и что нового.": "GM welcome: how to set up the module and what's new.",
 "Болота": "Swamps",
 "Кровавые топи": "Blood mires",

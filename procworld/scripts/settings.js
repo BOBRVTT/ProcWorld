@@ -233,6 +233,7 @@ export function registerSettings({ sync }) {
 
   // Служебные (без интерфейса)
   game.settings.register(ID, "welcome", { scope: "client", config: true, type: Boolean, default: true, name: "Окно ProcWorld при запуске мира", hint: "Приветствие мастера: как настроить модуль и что нового." });
+  game.settings.register(ID, "fastMap", { scope: "client", config: true, type: Boolean, default: true, name: tr("Быстрая отрисовка карты"), hint: tr("Карта рисуется готовыми плитками, а не заново каждый кадр: FPS выше. Выключите, если карта отображается неправильно. Настройка своя у каждого игрока."), onChange: () => redraw() });
   game.settings.register(ID, "welcomeOff", { scope: "client", config: false, type: String, default: "" });
   game.settings.register(ID, "chatVersion", { scope: "world", config: false, type: String, default: "" });
   game.settings.register(ID, "state", { scope: "world", config: false, type: Object, default: {} });

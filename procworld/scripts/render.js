@@ -8,10 +8,13 @@ import { Ink, ICON, dungeonIcon, decorateHex, shoreEdge, trail, mix, setSnow, fe
 import { seeded } from "./rng.js";
 import { settlementName, dungeonName } from "./names.js";
 import { hash } from "./gen.js";
+import { Tiles, canBake, viewRect } from "./raster.js";
 
 const CH = 25;            // клеток в куске
 const BUDGET = 4;         // сколько кусков строим за кадр
 const KEEP = 260;         // сколько кусков держим в памяти
+const KEEP_VEC = 120;     // то же для вектора при быстрой отрисовке (готовые плитки хранит raster.js)
+const REACH = 5;          // на сколько клеток рисунок куска (кроны, тени) может выйти за его край
 const NATURAL_JITTER = new Set([T.grass, T.forest, T.dirt, T.desert, T.sand, T.meadow, T.stone, T.garden, T.dfloor, T.snow]);
 const TREE = [0x1f4d22, 0x275a28, 0x1a421d], TREE_HI = 0x35703a;
 const FLOWERS = [0xffffff, 0xf2d54a, 0xe57fb0, 0x7fb0f2];
@@ -55,13 +58,18 @@ function polygon(g, flat, color) {
 }
 
 export class MapLayer {
-  constructor() {
+  // fast — печатать карту в плитки-текстуры (см. raster.js); иначе каждый кадр рисуется вектор, как до 0.50
+  constructor({ fast = true } = {}) {
+    this.fast = fast && canBake(); this.tiles = null;
     this.root = new PIXI.Container();
     this.root.eventMode = "none";
     this.root.zIndex = -1e6;
     this.chunks = new Map();
     this.model = null; this.size = 50; this.signature = "";
-    this.tick = () => this.update();
+    this.tick = () => {
+      if (!this.fast) return this.update();
+      try { this.update(); } catch (err) { this.fallback(err); }
+    };
   }
   attach() {
     const d = canvas.dimensions;
@@ -75,22 +83,68 @@ export class MapLayer {
   }
   destroy() {
     canvas.app?.ticker?.remove(this.tick);
+    this.tiles?.destroy(); this.tiles = null;
     this.root.parent?.removeChild(this.root);
     this.root.destroy({ children: true });
     this.chunks.clear();
   }
-  clear() { this.chunks.clear(); this.root.removeChildren().forEach(c => c.destroy({ children: true })); this.signature = ""; }
+  // Быстрая отрисовка не сработала на этой видеокарте — рисуем вектором, как раньше
+  fallback(err) {
+    console.error("procworld", "быстрая отрисовка отключена:", err);
+    this.fast = false;
+    if (this.mode === "local") this.setLocal(...this.args); else if (this.mode === "world") this.setWorld(...this.args);
+  }
+  clear() { this.tiles?.destroy(); this.tiles = this.far = null; this.chunks.clear(); this.root.removeChildren().forEach(c => c.destroy({ children: true })); this.signature = ""; }
 
   // ---- локальная карта
   setLocal(model, { size, seed, col, row }) {
     this.clear();
+    this.args = [model, { size, seed, col, row }];
     this.mode = "local"; this.model = model; this.size = size; this.seed = seed;
     this.gx = col * model.N; this.gy = row * model.N;
+    if (this.fast) return this.setTiles();
     this.layers = [0, 1, 2, 3, 4, 5].map(() => this.root.addChild(new PIXI.Container()));
     this.update(true);
   }
+  setTiles() {
+    const { N } = this.model, s = this.size, n = Math.ceil(N / CH), vec = new PIXI.Container();
+    this.far = this.root.addChild(new PIXI.Graphics()); // вся карта одними цветами: издалека и пока плитки не готовы
+    const ops = [];
+    for (let y = 0; y < N; y += CH) for (let x = 0; x < N; x += CH) ops.push(...this.farOps(x, y, Math.min(N, x + CH), Math.min(N, y + CH), 5));
+    draw(this.far, ops);
+    this.layers = [0, 1, 2, 3, 4, 5].map(() => vec.addChild(new PIXI.Container()));
+    this.tiles = new Tiles({ root: this.root, vec, px: CH * s, cols: n, rows: n, width: N * s, height: N * s, reach: REACH * s,
+      prepare: (i, j) => { if (this.chunks.get(`${i},${j}`)?.parts) return true; this.build(i, j, 1); return false; },
+      show: ([c0, r0, c1, r1]) => { for (const c of this.chunks.values()) { const on = c.i >= c0 && c.i <= c1 && c.j >= r0 && c.j <= r1; c.parts?.forEach(p => p.visible = on); } },
+      trim: range => this.trim(range) });
+    this.labels = this.root.addChild(new PIXI.Container());
+    try { this.update(true); } catch (err) { this.fallback(err); }
+  }
+  // Вектор кусков вдали от кадра забываем: плитки уже напечатаны, а понадобится — построится заново. Подписи остаются.
+  trim([c0, r0, c1, r1]) {
+    let extra = -KEEP_VEC;
+    for (const c of this.chunks.values()) if (c.parts) extra++;
+    if (extra <= 0) return;
+    for (const c of this.chunks.values()) {
+      if (!c.parts || (c.i >= c0 - 1 && c.i <= c1 + 1 && c.j >= r0 - 1 && c.j <= r1 + 1)) continue;
+      c.parts.forEach(p => p.destroy()); c.parts = null;
+      if (--extra <= 0) break;
+    }
+  }
+  updateTiles(force) {
+    const local = this.mode === "local", hidden = local && canvas.stage.scale.x < 0.2; // издалека — только цвета
+    const ready = this.tiles.update({ force, hidden });
+    if (!local) return;
+    this.far.visible = hidden || !ready;
+    this.labels.visible = !hidden;
+    if (hidden || !this.labels.children.length || this.tiles.sig === this.labelSig) return;
+    this.labelSig = this.tiles.sig;
+    const v = viewRect(this.root.position.x, this.root.position.y), pad = this.size * 8;
+    for (const t of this.labels.children) t.visible = t.x > v.l - pad && t.x < v.r + pad && t.y > v.t - pad && t.y < v.b + pad;
+  }
 
   update(force = false) {
+    if (this.tiles) return this.updateTiles(force);
     if (this.mode !== "local" || !this.model) return;
     const st = canvas.stage, sc = st.scale.x, scr = canvas.app.screen;
     const l = (0 - st.position.x) / sc + st.pivot.x, t = (0 - st.position.y) / sc + st.pivot.y;
@@ -124,34 +178,44 @@ export class MapLayer {
     }
   }
 
+  // Кусок карты одними цветами
+  farOps(x0, y0, x1, y1, lod) {
+    const m = this.model, N = m.N, s = this.size, ops = [];
+    for (let y = y0; y < y1; y += lod) for (let x = x0; x < x1; x += lod)
+      ops.push(["r", PALETTE[m.at(Math.min(N - 1, x + 2), Math.min(N - 1, y + 2))], 1, [x * s, y * s, lod * s + 1, lod * s + 1]]);
+    return ops;
+  }
   build(ci, cj, lod) {
-    const key = `${ci},${cj}`;
-    this.chunks.get(key)?.parts.forEach(p => p.destroy({ children: true }));
+    const key = `${ci},${cj}`, was = this.chunks.get(key);
+    was?.parts?.forEach(p => p.destroy({ children: true }));
     const m = this.model, N = m.N, s = this.size;
     const x0 = ci * CH, y0 = cj * CH, x1 = Math.min(N, x0 + CH), y1 = Math.min(N, y0 + CH);
     let layers, labels = [];
     if (lod === 1) ({ layers, labels } = paintChunk(m, { x0, y0, x1, y1, size: s, seed: this.seed, ox: this.gx, oy: this.gy }));
-    else { // издалека — только цвета
-      const ops = [];
-      for (let y = y0; y < y1; y += lod) for (let x = x0; x < x1; x += lod)
-        ops.push(["r", PALETTE[m.at(Math.min(N - 1, x + 2), Math.min(N - 1, y + 2))], 1, [x * s, y * s, lod * s + 1, lod * s + 1]]);
-      layers = [ops, [], [], [], [], []];
-    }
+    else layers = [this.farOps(x0, y0, x1, y1, lod), [], [], [], [], []]; // издалека — только цвета
     const parts = layers.map((ops, n) => { const g = new PIXI.Graphics(); draw(g, ops); this.layers[n].addChild(g); return g; });
+    if (this.tiles) { // разбивка на треугольники — сразу, чтобы она попала в отведённое время, а не в печать плитки
+      for (const g of parts) { g.visible = false; g.geometry.updateBatches?.(); }
+      this.chunks.set(key, { parts, lod, i: ci, j: cj });
+      if (was) return; // подписи этого куска уже есть
+    }
     const PT = foundry.canvas?.containers?.PreciseText ?? globalThis.PreciseText ?? PIXI.Text;
     const style = v8() ? { fontFamily: "Signika", fontSize: s * 0.26, fill: "#fff3d0", stroke: { color: "#2a1a0a", width: 3 } }
       : { fontFamily: "Signika", fontSize: s * 0.26, fill: "#fff3d0", stroke: "#2a1a0a", strokeThickness: 3 };
     for (const l of labels) {
       const text = new PT(l.text, style);
       text.anchor?.set(0.5, 0.5); text.position.set(l.x, l.y);
-      this.layers[5].addChild(text); parts.push(text);
+      if (this.tiles) { this.labels.addChild(text); this.labelSig = null; }
+      else { this.layers[5].addChild(text); parts.push(text); }
     }
-    this.chunks.set(key, { parts, lod });
+    if (!this.tiles) this.chunks.set(key, { parts, lod });
   }
 
   // ---- карта мира
-  setWorld({ scene, oc, or, seed, cols, rows, hexPos, terrainAt, poiAt, canSee = null, ruinedAt = null, deadAt = null, megaAt = null }) {
+  setWorld(opts) {
+    const { scene, oc, or, seed, cols, rows, hexPos, terrainAt, poiAt, canSee = null, ruinedAt = null, deadAt = null, megaAt = null } = opts;
     this.clear();
+    this.args = [opts];
     this.mode = "world"; this.model = null;
     const grid = scene.grid, cache = new Map();
     // Данные одного гекса: местность, высота, углы, центр (считаем по требованию, в том числе для соседей за краем)
@@ -195,7 +259,7 @@ export class MapLayer {
     }
     const base = new Ink();
     for (const [color, list] of fills) for (const flat of list) { base.poly(color, flat); base.line(color, 1.5, flat, 1, true); }
-    const gBase = new PIXI.Graphics(); base.paint(gBase); this.root.addChild(gBase);
+    const gBase = new PIXI.Graphics(); base.paint(gBase); const into = this.fast ? new PIXI.Container() : this.root; into.addChild(gBase);
 
     // 2. берега, границы местности и украшения
     const ink = new Ink();
@@ -260,7 +324,11 @@ export class MapLayer {
       if (FEY.has(o.c.t)) feySparks(ink, o.x, o.y, seeded(o.col, o.row, seed + 33));
       names.push({ ...o, text, ruined });
     }
-    const gDecor = new PIXI.Graphics(); ink.paint(gDecor); this.root.addChild(gDecor);
+    const gDecor = new PIXI.Graphics(); ink.paint(gDecor); into.addChild(gDecor);
+    if (this.fast) {
+      const b = into.getLocalBounds(), x = Math.floor(b.x), y = Math.floor(b.y), width = Math.ceil(b.right) - x, height = Math.ceil(b.bottom) - y, px = 1024;
+      this.tiles = new Tiles({ root: this.root, vec: into, px, x, y, width, height, cols: Math.ceil(width / px), rows: Math.ceil(height / px) });
+    }
 
     // 5. названия
     const PT = foundry.canvas?.containers?.PreciseText ?? globalThis.PreciseText ?? PIXI.Text;
@@ -276,5 +344,6 @@ export class MapLayer {
       label.position.set(o.x, o.y + (big ? 46 : o.kind === "city" ? 38 : o.kind === "village" ? 33 : 29));
       this.root.addChild(label);
     }
+    if (this.fast) try { this.update(true); } catch (err) { this.fallback(err); }
   }
 }
