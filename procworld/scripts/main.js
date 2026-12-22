@@ -7,7 +7,7 @@ import { onHexChange, bindChat as travelChat } from "./travel.js";
 import { onChatRoll, bindChat as stealthChat } from "./notice.js";
 import { openPanel } from "./panel.js";
 import { Roofs } from "./roofs.js";
-import { buildDungeon5, dungeonLights, styleFor, floorDanger, STYLES } from "./dungeon.js";
+import { dungeonLights, styleFor, floorDanger, STYLES } from "./dungeon.js";
 import { DEPTHS } from "./underwater.js";
 import { addExtra } from "./ui.js";
 import { setupBoard, openBoard, onSocket as boardSocket, onActivateNote } from "./quests.js";
@@ -17,11 +17,14 @@ import { deadLore } from "./dead.js";
 import { spawnUndead, onLordDeath } from "./undead.js";
 import { AMOUNT, DANGER, PREDATORS, scaleSlots, monsterSlots } from "./population.js";
 import { temperOf } from "./ai.js";
-import { buildLocal, buildDungeon, animalSlots } from "./local.js";
+import { animalSlots } from "./local.js";
 import { isMega, MEGA_SHARE, poi, isRuined, seeded, partyLevel, worldLevel, spawnSlots, ensureJournal, chronicle, resetBestiary, registerDeathHooks, addToPage, sortActors, readHex, mutate, findJournal, groupSizes } from "./life.js";
 import { settlementName, dungeonName, settlementLore, dungeonLore, makePerson, NOTABLE, NAMES } from "./names.js";
 import { spawnChests, checkStashes } from "./chests.js";
 import { MapLayer } from "./render.js";
+import { makeModel, modelKey, setBridgeStyle } from "./model.js";
+import { offloadOn, buildRemote, aliasRemote } from "./offload.js";
+import { setupViewport, attachViewport, detachViewport } from "./viewport.js";
 import { lifeTick } from "./ai.js";
 import { LEASH } from "./spawns.js";
 import { lightSources, lightDocs, LIGHTS_V } from "./lights.js";
@@ -30,7 +33,6 @@ import { welcome, chatIntro } from "./welcome.js";
 import { registerPacksMenu } from "./packs.js";
 import { registerCreaturesMenu, customPool, wildKey, dunKey, townKey, townRole } from "./creatures.js";
 import { registerBuildSettings, openBuilder, buildSocket, worldTimeTick, migrateFortresses, placeChests, flushChests } from "./build.js";
-import { applyBuilds } from "./buildmap.js";
 import { registerStatusMenu } from "./status.js";
 import { resetLoot } from "./loot.js";
 import { registerSettings } from "./settings.js";
@@ -75,7 +77,7 @@ Hooks.once("ready", () => {
     try {
       const scene = canvas.scene;
       if (["local", "dungeon"].includes(scene?.getFlag(ID, "type"))) {
-        lifeTick(scene, modelFor(scene));
+        if (!building.has(scene.id)) lifeTick(scene, modelFor(scene)); // карта ещё строится в фоне — жизнь начнётся следом
         if (game.users.activeGM?.isSelf) checkStashes(scene).catch(err => console.error(ID, "тайники:", err));
       }
     } catch (err) { report("ИИ: такт", err, { quiet: true }); }
@@ -83,6 +85,7 @@ Hooks.once("ready", () => {
   };
   setTimeout(tick, 1000);
   registerDeathHooks(unloading, onLordDeath);
+  safe("Шаги за кадром", setupViewport);
   if (game.users.activeGM?.isSelf) sortActors();
   setInterval(trackParty, 300);
   game.socket.on(`module.${ID}`, msg => {
@@ -163,15 +166,26 @@ Hooks.on("updateToken", (token, changes) => { if ("x" in changes || "y" in chang
 Hooks.on("activateNote", note => onActivateNote(note));
 Hooks.on("renderChatMessageHTML", (message, html) => safe("Сообщения чата", () => { travelChat(message, html); stealthChat(message, html); }));
 Hooks.on("createChatMessage", message => safe("Скрытность", () => onChatRoll(message)));
-Hooks.on("canvasReady", () => { setTimeout(() => { try { ui.controls?.initialize?.(); } catch (err) { console.warn(ID, "кнопки:", err); } }, 0); syncLayer(); migrateLights().catch(err => console.error(ID, err)); migrateSight().catch(err => console.error(ID, err)); safe("Окна", migrateWindows); safe("Туман", migrateFog); safe("Уступы", migrateCliffs); safe("Крепости героев", () => migrateFortresses(canvas.scene)); safe("Сундуки построек", () => flushChests().then(() => placeChests(canvas.scene))); });
-Hooks.on("canvasTearDown", () => { layer?.destroy(); layer = null; roofs?.detach(); roofs = null; });
+// 0.52: карту начинаем строить в фоне заранее — как только сцена появилась у игрока или начала открываться
+const prebuild = scene => { if (["local", "dungeon"].includes(scene?.flags?.[ID]?.type) && !models.has(scene.id) && offloadOn()) loadModel(scene).catch(err => report("Карта заранее", err, { quiet: true })); };
+Hooks.on("createScene", scene => { if (!game.users.activeGM?.isSelf) safe("Карта заранее", () => prebuild(scene)); });
+Hooks.on("canvasInit", c => safe("Карта заранее", () => prebuild(c?.scene ?? canvas.scene)));
+Hooks.on("canvasReady", () => { setTimeout(() => { try { ui.controls?.initialize?.(); } catch (err) { console.warn(ID, "кнопки:", err); } }, 0); syncLayer(); safe("Огни и двери за кадром", attachViewport); migrateLights().catch(err => console.error(ID, err)); migrateSight().catch(err => console.error(ID, err)); safe("Окна", migrateWindows); safe("Туман", migrateFog); safe("Уступы", migrateCliffs); safe("Крепости героев", () => migrateFortresses(canvas.scene)); safe("Сундуки построек", () => flushChests().then(() => placeChests(canvas.scene))); });
+Hooks.on("canvasTearDown", () => { drawing++; safe("Огни и двери за кадром", detachViewport); layer?.destroy(); layer = null; roofs?.detach(); roofs = null; });
 Hooks.on("updateScene", (scene, changes) => {
   const moved = ["oc", "or", "visited"].some(k => foundry.utils.hasProperty(changes, `flags.${ID}.${k}`));
-  if (scene.id === canvas.scene?.id && moved) syncLayer(); // карту мира сдвинули (по любой оси)
+  if (scene.id !== canvas.scene?.id || !moved) return;
+  const shifted = ["oc", "or"].some(k => foundry.utils.hasProperty(changes, `flags.${ID}.${k}`));
+  if (!shifted && !worldVisibility(scene)) return; // пройденные гексы меняют только туман, а здесь его не видно
+  redrawSoon(); // карту мира сдвинули (по любой оси) или открылся туман
 });
 
 // ---------------------------------------------------------------- Отрисовка
+let drawing = 0, redraw = null; // номер последней отрисовки: ответ фонового потока для прежней карты не нужен
+// Несколько причин перерисовать карту подряд (туман и список пройденных гексов) — одна перерисовка
+function redrawSoon() { clearTimeout(redraw); redraw = setTimeout(syncLayer, 60); }
 function syncLayer() {
+  const mine = ++drawing; clearTimeout(redraw);
   layer?.destroy(); layer = null;
   roofs?.detach(); roofs = null;
   const scene = canvas.scene, f = scene?.flags?.[ID];
@@ -186,12 +200,18 @@ function syncLayer() {
         poiAt: (col, row, wx, wy) => { const g = readHex(`h:${col},${row}`).gen; return g?.seed === f.seed && g.poi !== undefined ? g.poi : poi(col, row, wx, wy, f.seed, poiSettings()); },
         megaAt: (col, row) => megaAt(col, row, f.seed) });
     } else {
-      const model = modelFor(scene);
-      model.roofLabels = f.type === "local" && game.settings.get(ID, "roofs") === "on"; // 0.46: названия на крышах вместо табличек
-      layer.setLocal(model, { size: scene.grid.size, seed: f.seed, col: f.col, row: f.row });
-      if (f.type === "local" && game.settings.get(ID, "roofs") === "on" && model.blds?.length) safe("Крыши", () => { roofs = new Roofs(scene, model); roofs.attach(); });
+      if (models.has(scene.id) || !offloadOn()) return drawLocal(scene);
+      loadModel(scene).then(() => { if (mine === drawing && canvas.scene === scene && layer) drawLocal(scene); }).catch(drawError);
     }
-  } catch (err) { console.error(ID, err); ui.notifications.error(`ProcWorld: не удалось нарисовать карту (${err.message})`); }
+  } catch (err) { drawError(err); }
+}
+const drawError = err => { console.error(ID, err); ui.notifications.error(`ProcWorld: не удалось нарисовать карту (${err.message})`); };
+function drawLocal(scene) {
+  const f = scene.flags[ID], model = modelFor(scene), roofLabels = f.type === "local" && game.settings.get(ID, "roofs") === "on"; // 0.46: названия на крышах вместо табличек
+  model.roofLabels = roofLabels;
+  const desc = describe(scene), remote = { key: modelKey(desc), desc, look: { roofLabels, bridges: model.bridgeStyle } };
+  layer.setLocal(model, { size: scene.grid.size, seed: f.seed, col: f.col, row: f.row, remote });
+  if (roofLabels && model.blds?.length) safe("Крыши", () => { roofs = new Roofs(scene, model); roofs.attach(); });
 }
 
 // Мегаполис ли город на гексе: у посещённых — как запомнено, у новых — по настройке (старые посещённые гексы — обычные города)
@@ -273,7 +293,7 @@ function trackParty() {
     safe("Путешествие", () => trackTravel(scene, oc, or));
   }
   const sig = `${scene.id}|${oc},${or}|${keys.join(";")}`;
-  if (sig !== fogSig) { fogSig = sig; if (!game.user.isGM) syncLayer(); }
+  if (sig !== fogSig) { fogSig = sig; if (!game.user.isGM) redrawSoon(); }
 }
 
 // Переходы героев между гексами: сравниваем с последним известным гексом каждого героя (хранится во флаге сцены — переживает перезагрузку)
@@ -296,25 +316,38 @@ function trackTravel(scene, oc, or) {
   scene.update({ [`flags.${ID}.partyAt`]: next }, { render: false }).finally(() => { travelBusy = false; });
 }
 
-// Вид мостов (0.45.3) — только отрисовка, на всех картах; при смене настройки разметка мостов считается заново
-function bridgeStyle(m) {
-  const st = game.settings.get(ID, "bridgeStyle") ?? "path";
-  if (m.bridgeStyle !== st) { m.bridgeStyle = st; m._bridges = m._bridgeInfo = m._bridgeCells = m._bridgeClear = m._deckAdd = m._deckDrop = m._dryBridge = null; }
+const bridgeStyle = m => setBridgeStyle(m, game.settings.get(ID, "bridgeStyle") ?? "path");
+// Описание карты по флагам сцены: по нему модель одинаково строится на странице и в фоновом потоке
+function describe(scene) {
+  const f = scene.flags[ID];
+  if (f.type === "dungeon") return f.layout >= 5 ? { type: "dungeon5", args: { ...f.dgen, seed: f.seed, col: f.col, row: f.row, floor: f.floor ?? 1, fx: f.fx ?? 0 } }
+    : { type: "dungeon", args: { seed: f.seed, col: f.col, row: f.row } };
+  return { type: "local", builds: readHex(`h:${f.hex}`).builds, args: { seed: f.seed, col: f.col, row: f.row, wx: f.wx, wy: f.wy, kind: f.poi ?? "wild", layout: f.layout, ruined: f.ruined, blight: f.blight, dead: f.dead, haunt: f.haunt, feyLevel: f.feyLevel, fey: f.fey, mix: f.mix, windows: !!f.win,
+    ...(f.layout >= 5 ? { hex: f.hexInfo, wealth: f.wealth, deco: f.deco, ports: f.ports, struct: f.struct, siege: f.siege, fx: f.fx ?? 0, mega: !!f.mega } : {}), ...(f.n ? { N: f.n } : {}) } };
+}
+function keepModel(id, m) {
+  models.set(id, m);
+  if (models.size > 4) models.delete(models.keys().next().value);
   return m;
 }
 function modelFor(scene) {
-  let m = models.get(scene.id);
-  if (m) return bridgeStyle(m);
-  const f = scene.flags[ID];
-  m = f.type === "dungeon"
-    ? (f.layout >= 5 ? buildDungeon5({ ...f.dgen, seed: f.seed, col: f.col, row: f.row, floor: f.floor ?? 1, fx: f.fx ?? 0 }) : buildDungeon(seeded(f.col, f.row, f.seed + 7)))
-    : buildLocal({ seed: f.seed, col: f.col, row: f.row, wx: f.wx, wy: f.wy, kind: f.poi ?? "wild", layout: f.layout, ruined: f.ruined, blight: f.blight, dead: f.dead, haunt: f.haunt, feyLevel: f.feyLevel, fey: f.fey, mix: f.mix, windows: !!f.win,
-      ...(f.layout >= 5 ? { hex: f.hexInfo, wealth: f.wealth, deco: f.deco, ports: f.ports, struct: f.struct, siege: f.siege, fx: f.fx ?? 0, mega: !!f.mega } : {}), ...(f.n ? { N: f.n } : {}) });
-  if (f.type === "local") applyBuilds(m, readHex(`h:${f.hex}`).builds); // постройки героев (0.44)
-  bridgeStyle(m);
-  models.set(scene.id, m);
-  if (models.size > 4) models.delete(models.keys().next().value);
-  return m;
+  return bridgeStyle(models.get(scene.id) ?? keepModel(scene.id, makeModel(describe(scene))));
+}
+// Модель в фоновом потоке, чтобы игра не замирала; не вышло — строим на странице
+const newModel = desc => buildRemote(desc).catch(err => { if (offloadOn()) console.warn(ID, "карта строится на странице:", err); return makeModel(desc); });
+const building = new Map(); // id сцены -> её модель строится
+function loadModel(scene) {
+  const id = scene.id;
+  if (building.has(id)) return building.get(id);
+  const work = (async () => {
+    for (let tries = 0; !models.has(id); tries++) {
+      const desc = describe(scene), m = await newModel(desc);
+      if (tries < 3 && modelKey(describe(scene)) !== modelKey(desc)) continue; // пока строили, герои что-то возвели
+      if (!models.has(id)) keepModel(id, m);
+    }
+  })().finally(() => building.delete(id));
+  building.set(id, work);
+  return work;
 }
 
 // ---------------------------------------------------------------- Запросы на переход (выполняет ГМ)
@@ -620,9 +653,9 @@ async function getHexScene(world, col, row) {
   await mutate(`h:${key}`, st => { st.gen = { seed, blight, haunt, feyLevel: fl, mix, poi: kind, layout, ...v5, ...(mega ? { mega } : {}), ...(megaRuin ? { megaRuin } : {}) }; });
   await pg.to("land");
   const nMap = layout >= 5 ? MAP_N[game.settings.get(ID, "mapSize")] ?? 500 : 500; // 0.49: размер карты гекса (2500 / 1250 / 625 футов)
-  const model = buildLocal({ seed, col, row, wx, wy, kind: kind ?? "wild", layout, ruined, blight, dead, haunt, feyLevel: fl, fey, mix, windows: true,
-    ...(layout >= 5 ? { hex: v5.hexInfo, wealth: v5.wealth, deco: v5.deco, ports: v5.ports, struct: v5.struct, siege: v5.siege, fx: FX, mega } : {}), ...(nMap !== 500 ? { N: nMap } : {}) });
-  applyBuilds(model, readHex(`h:${key}`).builds); // постройки героев остаются и после удаления сцены
+  const desc = { type: "local", builds: readHex(`h:${key}`).builds, args: { seed, col, row, wx, wy, kind: kind ?? "wild", layout, ruined, blight, dead, haunt, feyLevel: fl, fey, mix, windows: true,
+    ...(layout >= 5 ? { hex: v5.hexInfo, wealth: v5.wealth, deco: v5.deco, ports: v5.ports, struct: v5.struct, siege: v5.siege, fx: FX, mega } : {}), ...(nMap !== 500 ? { N: nMap } : {}) } }; // постройки героев (builds) остаются и после удаления сцены
+  const model = await newModel(desc);
   await pg.to("struct");
   const size = LOCAL.size, N = model.N, mid = N >> 1;
   const title = settlement ? settlementName(kind, seed, col, row) : kind === "dungeon" ? dungeonName(seed, col, row) : null;
@@ -636,7 +669,7 @@ async function getHexScene(world, col, row) {
       door: kind === "dungeon" ? (model.door ? [model.door[0] * size, model.door[1] * size] : [mid * size, (mid + 3) * size]) : model.dive && game.settings.get(ID, "underwater") ? [model.dive[0] * size, model.dive[1] * size] : null,
       dive: !!(model.dive && kind !== "dungeon" && game.settings.get(ID, "underwater")) } }
   });
-  models.set(scene.id, model);
+  models.set(scene.id, model); aliasRemote(modelKey(desc), modelKey(describe(scene)));
   if (model.walls.length) await scene.createEmbeddedDocuments("Wall", model.walls.map(w => wallDoc(w, size)));
   await pg.to("settle");
 
@@ -949,7 +982,8 @@ async function getDungeonScene(world, col, row, floor = 1) {
   if (floor > (dgen.floors ?? 1)) throw new Error(`в этом подземелье только ${dgen.floors ?? 1} этаж(ей)`);
   await pg.to("land");
   const v5 = dgen.layout >= 5, size = DUN.size;
-  const model = v5 ? buildDungeon5({ ...dgen, seed, col, row, floor, fx: FX }) : buildDungeon(seeded(col, row, seed + 7)), N = model.N;
+  const desc = v5 ? { type: "dungeon5", args: { ...dgen, seed, col, row, floor, fx: FX } } : { type: "dungeon", args: { seed, col, row } };
+  const model = await newModel(desc), N = model.N;
   const sea = dgen.style === "underwater";
   const name = sea ? `Морское дно у гекса ${key}: ${DEPTHS[Math.min(3, floor - 1)].name} (глубина ${floor} из ${dgen.floors})`
     : `${dungeonName(seed, col, row)}${v5 && dgen.floors > 1 ? ` — этаж ${floor} из ${dgen.floors}` : " — подземелье"} (${key})`;
@@ -963,7 +997,7 @@ async function getDungeonScene(world, col, row, floor = 1) {
       door: [model.start[0] * size, model.start[1] * size], down: model.down ? [model.down[0] * size, model.down[1] * size] : null,
       traps: model.traps ?? [] } }
   });
-  models.set(scene.id, model);
+  models.set(scene.id, model); aliasRemote(modelKey(desc), modelKey(describe(scene)));
   const fk = floorKey(key, floor), st = readHex(fk);
   const walls = merge(model.edges, size);
   for (const d of model.doors ?? []) {

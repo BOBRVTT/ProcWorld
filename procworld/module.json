@@ -2,7 +2,7 @@
   "id": "procworld",
   "title": "ProcWorld: Endless World",
   "description": "Procedurally generated endless world for Foundry VTT (D&D 5e, Pathfinder 2e and other systems): a hex world map and detailed local maps with dozens of biomes, villages, cities and megacities, ports, castles, multi-level dungeons, living NPCs and wildlife with AI, quests, travel and building.",
-  "version": "0.51.0",
+  "version": "0.52.0",
   "authors": [
     {
       "name": "BOBRVTT",

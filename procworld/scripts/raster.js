@@ -23,7 +23,7 @@ export function viewRect(ox = 0, oy = 0) {
 
 // o: root — куда класть спрайты; vec — контейнер с вектором (на сцене его нет, пока не нужен); px — сторона плитки; cols, rows;
 //    x, y — начало сетки; width, height — размер рисунка; reach — на сколько пикселей рисунок куска выходит за его край;
-//    prepare(i, j) — true, если вектор куска готов, иначе строит его и возвращает false;
+//    prepare(i, j) — true, если вектор куска готов; false — построен этот шаг, спросить ещё раз; null — готовится в фоне, зайти позже;
 //    show(range) — какие куски вектора видимы ([c0, r0, c1, r1]); trim(range) — можно забыть вектор вне диапазона.
 export class Tiles {
   constructor(o) {
@@ -75,7 +75,7 @@ export class Tiles {
     if (need > TIERS.at(-1) * 1.05) { // крупно: в кадре несколько кусков — рисуем вектор
       const near = this.range(v, this.reach);
       let ready = true;
-      for (const [i, j] of this.list(near, v)) while (!this.prepare(i, j)) if (performance.now() > end) { ready = false; break; }
+      for (const [i, j] of this.list(near, v)) for (let r; (r = this.prepare(i, j)) !== true;) if (r === null || performance.now() > end) { ready = false; break; }
       this.pending = !ready;
       this.show(near);
       if (ready) { this.setVector(true); this.trim(near); }
@@ -99,8 +99,10 @@ export class Tiles {
 
   // Печатает плитку; если вектор её самой и соседей не готов, строит его, пока не выйдет время (хотя бы один кусок за вызов)
   make(i, j, res, keep, end) {
+    let wait = false;
     for (let b = Math.max(0, j - 1); b <= Math.min(this.rows - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(this.cols - 1, i + 1); a++)
-      while (!this.prepare(a, b)) if (performance.now() > end) return false;
+      for (let r; (r = this.prepare(a, b)) !== true;) { if (r === null) { wait = true; break; } if (performance.now() > end) return false; }
+    if (wait) return false;
     this.bake(i, j, res, keep);
     return true;
   }
