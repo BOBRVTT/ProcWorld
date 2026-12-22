@@ -313,6 +313,17 @@ function kindOf(t, ctx) {
   return t.disposition === -1 ? "monster" : null;
 }
 const HOSTILE = new Set(["undead", "beast", "monster"]);
+// 0.50: мирные жители и животные далеко от всех героев (дальше FAR клеток) ходят раз в FAR_STEP тактов: каждый шаг токена
+// пересылается всем игрокам и анимируется у каждого, а этих шагов никто не видит. Испуганные и спешащие домой ходят как обычно.
+const FAR = 35, FAR_STEP = 3;
+const PEACEFUL = new Set(["person", "post", "prey", "roamer"]);
+const resting = (t, kind, mem, zone, size) => {
+  if (!PEACEFUL.has(kind) || mem.hurry || ["panic", "flee", "hunt", "search"].includes(mem.mode)) return false;
+  mem.beat ??= rnd(FAR_STEP);
+  if (clock % FAR_STEP === mem.beat) return false;
+  const m = midOf(t, size);
+  return zone.length > 0 && zone.every(c => dist(c, m) > FAR);
+};
 
 // ---------------------------------------------------------------- Жители
 function homeOf(ctx, mem, x, y) {
@@ -776,6 +787,7 @@ async function run(scene, model) {
     let mem = mems.get(t.id);
     if (!mem) mems.set(t.id, mem = { age: 0, kind });
     mem.last ??= [t.x, t.y];
+    if (!ctx.scared.has(t.id) && !ctx.scared.has(t.flags[ID].group) && resting(t, kind, mem, zone, size)) continue;
     try {
       if (kind === "person" || kind === "post") person(ctx, t, mem, kind);
       else if (kind === "prey") prey(ctx, t, mem);

@@ -1,5 +1,5 @@
 // ProcWorld © 2026 BOBRVTT. Все права защищены / All rights reserved. См. LICENSE.
-// Окна настроек: одно окно генерации мира с вкладками, отдельные окна ИИ для каждой категории существ и окно подземелий.
+// Окна настроек по темам: карта мира, карты местности, подземелья, существа, ИИ, скрытность, торговля и строительство (состав — в settings.js).
 // Общий стиль (styles/procworld.css), сохранение между перезапусками (настройки мира Foundry), сброс вкладки и подтверждение опасных изменений.
 import { ID, esc, report } from "./core.js";
 import { WINDOWS, settingsOf } from "./settings.js";
@@ -40,13 +40,17 @@ export class SectionsApp extends foundry.applications.api.ApplicationV2 {
   async _renderHTML() {
     const tabs = Object.entries(this.meta.tabs);
     const nav = tabs.length > 1 ? `<nav class="pw-tabs">${tabs.map(([k, t]) => `<button type="button" data-action="pwTab" data-pw-tab="${k}" class="${k === this.pwActive ? "active" : ""}"><i class="${t.icon}"></i> ${esc(t.label)}</button>`).join("")}</nav>` : "";
-    const body = tabs.map(([k]) => `<section class="pw-tab ${k === this.pwActive ? "active" : ""}" data-pw-tab="${k}">${settingsOf(this.win, k).map(field).join("")}</section>`).join("");
-    const extra = extras.get(this.win)?.html?.(this) ?? "";
-    return `<div class="pw-layout">${nav}<div class="pw-body">${body}${extra}</div></div>
+    const body = tabs.map(([k, t]) => `<section class="pw-tab ${k === this.pwActive ? "active" : ""}" data-pw-tab="${k}">${this.#fields(t)}</section>`).join("");
+    return `<div class="pw-layout">${nav}<div class="pw-body">${body}</div></div>
       <footer class="pw-footer">
         <button type="button" data-action="reset"><i class="fa-solid fa-rotate-left"></i> Сбросить вкладку</button>
         <button type="submit"><i class="fa-solid fa-floppy-disk"></i> Сохранить</button>
       </footer>`;
+  }
+  // Поля вкладки с подзаголовками; вкладка с пометкой extra показывает дополнительный блок окна
+  #fields(tab) {
+    const defs = new Map(settingsOf(this.win).map(s => [s.key, s]));
+    return tab.keys.map(k => k.startsWith("# ") ? `<h3 class="pw-h">${esc(k.slice(2))}</h3>` : field(defs.get(k))).join("") + (tab.extra ? extras.get(this.win)?.html?.(this) ?? "" : "");
   }
   _replaceHTML(result, content) {
     content.innerHTML = result;
@@ -85,6 +89,7 @@ export class SectionsApp extends foundry.applications.api.ApplicationV2 {
   }
   static async #reset() {
     const tab = this.meta.tabs[this.pwActive], list = settingsOf(this.win, this.pwActive);
+    if (!list.length) return ui.notifications.info("ProcWorld: на этой вкладке нечего сбрасывать.");
     const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "ProcWorld: сброс" }, rejectClose: false,
       content: `<p>Вернуть значения по умолчанию на вкладке «${esc(tab.label)}» (${list.length})?</p><p class="hint">Уже созданные карты и существа не изменятся.</p>` });
     if (!ok) return;
@@ -114,10 +119,11 @@ export function registerMenus() {
     }
     game.settings.registerMenu(ID, key, { name: tr(name), label: tr(label), hint: tr(hint), icon: WINDOWS[win].icon, type: Opener, restricted: true });
   };
-  menu("menuWorld", "world", "Генерация мира", "Открыть", "Мир, биомы, поселения, торговля, структуры, путешествия, население, скрытность и отображение.");
-  menu("menuDungeons", "dungeons", "Подземелья", "Открыть", "Этажи, сложность, наполнение и стиль подземелий, отдельные настройки каждого подземелья.");
-  menu("menuAiPeople", "aiPeople", "ИИ: люди и гуманоиды", "Открыть", "Распорядок дня жителей, реакция на героев.");
-  menu("menuAiMonsters", "aiMonsters", "ИИ: монстры и нежить", "Открыть", "Погоня, патрули, нападение.");
-  menu("menuAiAnimals", "aiAnimals", "ИИ: обычные животные", "Открыть", "Выпас, бегство.");
-  menu("menuAiPredators", "aiPredators", "ИИ: опасные животные", "Открыть", "Стаи, погоня, отступление раненых.");
+  menu("menuWorld", "world", "Карта мира", "Открыть", "Гексагональная карта: зерно, масштаб, биомы, число городов, деревень и подземелий, путешествия.");
+  menu("menuMaps", "maps", "Карты местности", "Открыть", "Карты гексов: размер, растительность, постройки, вид поселений, крыши, мосты и туман.");
+  menu("menuDungeons", "dungeons", "Подземелья", "Открыть", "Стиль, этажи, опасность и награды, настройки каждого подземелья.");
+  menu("menuCreatures", "creatures", "Существа и население", "Открыть", "Опасность мира, толпа в поселениях, звери, чудовища и нежить на новых картах.");
+  menu("menuAi", "ai", "ИИ существ", "Открыть", "Поведение жителей, чудовищ и животных, нападение и нагрузка на компьютер.");
+  menu("menuStealth", "stealth", "Скрытность", "Открыть", "Кто бросает проверку, как часто и с какого расстояния замечают героев.");
+  menu("menuEconomy", "economy", "Торговля и строительство", "Открыть", "Товары и богатство торговцев, добыча с существ, правила строительства.");
 }

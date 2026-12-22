@@ -2,10 +2,10 @@
 /* ProcWorld: единый минималистичный стиль окон модуля. Цвета берутся из темы Foundry, поэтому окна выглядят родными и в светлой, и в тёмной теме. */
 .procworld.pw-app .window-content { display: flex; flex-direction: column; padding: 0; gap: 0; }
 .procworld .pw-layout { display: flex; flex: 1; min-height: 0; }
-.procworld .pw-tabs { display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; min-width: 170px; border-right: 1px solid var(--color-border, #7a7971); }
-.procworld .pw-tabs button { justify-content: flex-start; text-align: left; border: none; background: transparent; padding: 6px 8px; border-radius: 6px; font-size: var(--font-size-13, 13px); white-space: nowrap; }
-.procworld .pw-tabs button.active { background: var(--color-warm-2, rgba(255, 144, 0, .18)); font-weight: 600; }
-.procworld .pw-tabs button i { width: 18px; text-align: center; opacity: .8; }
+.procworld .pw-layout > .pw-tabs { display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; min-width: 170px; border-right: 1px solid var(--color-border, #7a7971); }
+.procworld .pw-layout > .pw-tabs button { justify-content: flex-start; text-align: left; border: none; background: transparent; padding: 6px 8px; border-radius: 6px; font-size: var(--font-size-13, 13px); white-space: nowrap; }
+.procworld .pw-layout > .pw-tabs button.active { background: var(--color-warm-2, rgba(255, 144, 0, .18)); font-weight: 600; }
+.procworld .pw-layout > .pw-tabs button i { width: 18px; text-align: center; opacity: .8; }
 .procworld .pw-body { flex: 1; overflow-y: auto; padding: 8px 14px; }
 .procworld .pw-tab { display: none; }
 .procworld .pw-tab.active { display: block; }
@@ -87,9 +87,9 @@
 .procworld .pw-tier { display: flex; flex-direction: column; gap: 2px; }
 .procworld .pw-tier textarea { width: 100%; min-height: 70px; resize: vertical; font-family: inherit; }
 /* 0.44: строительство */
-.procworld .pw-tabs { display: flex; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--color-border, #7a7971); }
-.procworld .pw-tabs button { flex: 1; }
-.procworld .pw-tabs button.active { font-weight: 700; box-shadow: inset 0 -3px 0 #d9a555; }
+.procworld .window-content > .pw-tabs { display: flex; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--color-border, #7a7971); }
+.procworld .window-content > .pw-tabs button { flex: 1; }
+.procworld .window-content > .pw-tabs button.active { font-weight: 700; box-shadow: inset 0 -3px 0 #d9a555; }
 .procworld table.pw-build { width: 100%; border-collapse: collapse; margin: 2px 0 8px; }
 .procworld table.pw-build td, .procworld table.pw-build th { padding: 3px 4px; border-bottom: 1px solid rgba(127,127,127,0.25); vertical-align: middle; }
 .procworld table.pw-build td:last-child { white-space: nowrap; text-align: right; }

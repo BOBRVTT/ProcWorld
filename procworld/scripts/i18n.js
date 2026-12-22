@@ -319,6 +319,8 @@ export const EN = {
 "По риску": "By risk",
 "Щедрые": "Generous",
 "Окно ProcWorld при запуске мира": "ProcWorld window at world start",
+"Быстрая отрисовка карты": "Fast map rendering",
+"Карта рисуется готовыми плитками, а не заново каждый кадр: FPS выше. Выключите, если карта отображается неправильно. Настройка своя у каждого игрока.": "The map is drawn from ready-made tiles instead of being redrawn every frame, which raises FPS. Turn it off if the map looks wrong. Each player has their own setting.",
 "Приветствие мастера: как настроить модуль и что нового.": "GM welcome: how to set up the module and what's new.",
 "Болота": "Swamps",
 "Кровавые топи": "Blood mires",
@@ -358,6 +360,27 @@ export const EN = {
 "Кто водится в каждом биоме и стиле подземелий (безобидные, нейтральные, опасные, монстры) для каждого уровня опасности мира, и кто живёт в деревнях, городах и мегаполисах.": "Who lives in each biome and dungeon style (harmless, neutral, dangerous, monsters) for each world danger level, and who lives in villages, cities and megacities."
 };
 Object.assign(EN, {"Генерация мира": "World generation", "Открыть": "Open", "Мир, биомы, поселения, торговля, структуры, путешествия, население, скрытность и отображение.": "World, biomes, settlements, trade, structures, travel, population, stealth and display.", "Подземелья": "Dungeons", "Этажи, сложность, наполнение и стиль подземелий, отдельные настройки каждого подземелья.": "Floors, difficulty, contents and style of dungeons, per-dungeon settings.", "ИИ: люди и гуманоиды": "AI: people and humanoids", "Распорядок дня жителей, реакция на героев.": "Citizens' daily routine, reactions to heroes.", "ИИ: монстры и нежить": "AI: monsters and undead", "Погоня, патрули, нападение.": "Chase, patrols, attack.", "ИИ: обычные животные": "AI: ordinary animals", "Выпас, бегство.": "Grazing, fleeing.", "ИИ: опасные животные": "AI: dangerous animals", "Стаи, погоня, отступление раненых.": "Packs, chase, wounded retreat."});
+// 0.51: окна настроек по темам
+Object.assign(EN, {
+"ProcWorld: карта мира": "ProcWorld: world map", "ProcWorld: карты местности": "ProcWorld: local maps", "ProcWorld: существа и население": "ProcWorld: creatures and population",
+"ProcWorld: ИИ существ": "ProcWorld: creature AI", "ProcWorld: скрытность": "ProcWorld: stealth", "ProcWorld: торговля и строительство": "ProcWorld: trade and building",
+"Основное": "General", "Места на карте": "Places on the map", "Путешествия": "Travel", "Природа": "Nature", "Опасность и награды": "Danger and rewards", "Отдельные подземелья": "Individual dungeons",
+"Опасность": "Danger", "Награды": "Rewards", "Жители": "Citizens", "Звери": "Beasts", "Чудовища и нежить": "Monsters and undead", "Общее": "General", "Обычные животные": "Ordinary animals", "Опасные животные": "Dangerous animals",
+"Проверка": "Check", "Дистанции": "Distances", "Добыча": "Loot", "Торговля и добыча": "Trade and loot", "Ассортимент": "Stock", "Обычные биомы": "Common biomes", "Волшебные и мёртвые земли": "Fey and dead lands", "Новые биомы": "New biomes",
+"В глуши": "In the wilds", "В поселениях": "In settlements", "Нагрузка на компьютер": "Computer load",
+"Карта мира": "World map", "Карты местности": "Local maps", "Существа и население": "Creatures and population", "ИИ существ": "Creature AI", "Торговля и строительство": "Trade and building",
+"Гексагональная карта: зерно, масштаб, биомы, число городов, деревень и подземелий, путешествия.": "The hex map: seed, scale, biomes, number of cities, villages and dungeons, travel.",
+"Карты гексов: размер, растительность, постройки, вид поселений, крыши, мосты и туман.": "Hex maps: size, vegetation, structures, settlements, roofs, bridges and fog.",
+"Стиль, этажи, опасность и награды, настройки каждого подземелья.": "Style, floors, danger and rewards, per-dungeon settings.",
+"Опасность мира, толпа в поселениях, звери, чудовища и нежить на новых картах.": "World danger, crowds in settlements, beasts, monsters and undead on new maps.",
+"Поведение жителей, чудовищ и животных, нападение и нагрузка на компьютер.": "Behaviour of citizens, monsters and animals, attacks and computer load.",
+"Кто бросает проверку, как часто и с какого расстояния замечают героев.": "Who rolls the check, how often and from what distance heroes are noticed.",
+"Товары и богатство торговцев, добыча с существ, правила строительства.": "Traders' stock and wealth, creature loot, building rules.",
+"Такт ИИ (мс)": "AI tick (ms)", "Как часто существа принимают решения. Больше — легче для компьютера мастера, но реакция медленнее.": "How often creatures make decisions. Higher is lighter for the GM's computer, but reactions are slower.",
+"Поисков пути за такт": "Path searches per tick", "Сколько существ за один такт могут искать дорогу. Меньше — легче для компьютера.": "How many creatures may search for a path in one tick. Lower is lighter for the computer.",
+"Радиус активности (клеток)": "Activity radius (squares)", "Существа дальше этого расстояния от героев стоят на месте.": "Creatures farther than this from the heroes stand still.",
+"Окно ProcWorld при запуске мира": "ProcWorld window at world start", "Приветствие мастера: как настроить модуль и что нового.": "GM greeting: how to set up the module and what's new."
+});
 let LANG = "ru";
 export const setLang = l => { LANG = l === "en" ? "en" : "ru"; };
 export const lang = () => LANG;
