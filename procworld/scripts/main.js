@@ -1,6 +1,7 @@
 // ProcWorld © 2026 BOBRVTT. Все права защищены / All rights reserved. См. LICENSE.
 import { terrain, BIOMES, DEAD_LAND, FEY_LAND, HEX_DIRS, groupOf5, NEW_BIOMES } from "./gen.js";
 import { wealthOf, WEALTH_NAMES, waterSide } from "./features.js";
+import { setupCleanup, whileMoving, revisited, queueCleanup, sweep, cleanDialog } from "./cleanup.js";
 import { Progress, show as showProgress } from "./progress.js";
 import { onHexChange, bindChat as travelChat } from "./travel.js";
 import { onChatRoll, bindChat as stealthChat } from "./notice.js";
@@ -85,7 +86,7 @@ Hooks.once("ready", () => {
   if (game.users.activeGM?.isSelf) sortActors();
   setInterval(trackParty, 300);
   game.socket.on(`module.${ID}`, msg => {
-    if (msg.act === "enter" && game.users.activeGM?.isSelf) run(() => enter(msg), msg.userId);
+    if (msg.act === "enter" && game.users.activeGM?.isSelf) run(() => whileMoving(() => enter(msg)), msg.userId);
     if (msg.act === "view" && msg.userId === game.user.id) setTimeout(() => show(msg.sceneId, msg.pos), 1500);
     if (msg.act === "say" && msg.userId === game.user.id) ui.notifications[msg.level === "warn" ? "warn" : "info"](msg.text);
     if (msg.act === "progress" && !game.user.isGM) safe("Прогресс генерации", () => showProgress(msg));
@@ -113,7 +114,7 @@ Hooks.on("getSceneControlButtons", controls => {
   add("pwBuild", tr("Строительство"), "fa-solid fa-trowel-bricks", () => openBuilder(), type === "local" && (gm || game.settings.get(ID, "buildWho") === "players"));
   add("pwRename", tr("Переименовать место"), "fa-solid fa-signature", () => run(renameDialog), gm && (type === "local" || type === "dungeon"));
   add("pwNpc", tr("Панель NPC"), "fa-solid fa-users-gear", () => openPanel(), gm);
-  add("pwClean", tr("Убрать покинутые карты"), "fa-solid fa-broom", () => run(cleanDialog), gm);
+  add("pwClean", tr("Убрать покинутые карты"), "fa-solid fa-broom", () => safe("Удаление пустых карт", cleanDialog), gm);
 });
 
 // 0.48: карту мира можно открыть и без открытой сцены — кнопкой во вкладке «Сцены», из окна приветствия или макросом ProcWorld.openWorld()
@@ -153,6 +154,8 @@ async function renameDialog() {
   game.socket.emit(`module.${ID}`, { act: "redraw" }); syncLayer();
 }
 
+setupCleanup({ models, unloading, saveDoors, heroCount: scene => heroCount(scene) });
+Hooks.on("createToken", token => { if (game.users.activeGM?.isSelf && isHero(token)) safe("Удаление пустых карт", () => revisited(token.parent)); }); // фишку героя поставили вручную
 Hooks.on("preDeleteScene", scene => { unloading.add(scene.id); });
 let timeTick = null; // доход построек: смена суток по часам мира (не чаще раза в 2 с)
 Hooks.on("updateWorldTime", () => { clearTimeout(timeTick); timeTick = setTimeout(() => safe("Строительство: сутки", worldTimeTick), 2000); });
@@ -174,7 +177,7 @@ function syncLayer() {
   const scene = canvas.scene, f = scene?.flags?.[ID];
   if (!f?.type) return;
   try {
-    layer = new MapLayer();
+    layer = new MapLayer({ fast: game.settings.get(ID, "fastMap") });
     layer.attach();
     if (f.type === "world") {
       layer.setWorld({ scene, oc: f.oc, or: f.or, seed: f.seed, cols: HEX.cols, rows: HEX.rows, hexPos,
@@ -327,7 +330,7 @@ function request(intent, mouse) {
     return ui.notifications.warn("Выберите своего персонажа или назначьте его в настройках пользователя.");
   if (user.isGM && type === "world" && !point) return ui.notifications.warn("Выберите фишку отряда или наведите курсор на гекс и нажмите G.");
   const msg = { act: "enter", intent, userId: user.id, sceneId: scene.id, tokenId: token?.id, point, actorId: user.character?.id };
-  if (user.isGM) return run(() => enter(msg));
+  if (user.isGM) return run(() => whileMoving(() => enter(msg)));
   if (!game.users.activeGM) return ui.notifications.warn("Нужен ГМ в игре.");
   game.socket.emit(`module.${ID}`, msg);
 }
@@ -443,7 +446,7 @@ async function ensureVisible(world, col, row) {
 // ---------------------------------------------------------------- Переходы
 async function arrive(scene, group, [x, y], source, who) {
   const size = scene.grid.size, world = scene.getFlag(ID, "type") === "world";
-  const ids = new Set(group.map(t => t.actorId)), srcIds = group.map(t => t._id).filter(Boolean);
+  const ids = new Set(group.map(t => t.actorId)), local = source.getFlag(ID, "type") !== "world";
   const old = scene.tokens.filter(t => ids.has(t.actorId));
   const step = world ? size * 0.25 : size;
   const tokens = group.map((data, n) => {
@@ -454,22 +457,23 @@ async function arrive(scene, group, [x, y], source, who) {
   });
   if (old.length) await scene.deleteEmbeddedDocuments("Token", old.map(t => t.id));
   if (tokens.length) await scene.createEmbeddedDocuments("Token", tokens);
-  asked.delete(scene.id); // игроки снова здесь: когда они уйдут, о карте спросим заново, даже если раньше выбрали «Оставить»
-  if (scene.getFlag(ID, "keep")) await scene.unsetFlag(ID, "keep");
+  await revisited(scene); // игроки снова здесь: когда они уйдут, о карте спросим заново, даже если раньше выбрали «Оставить»
   // проверка доступа: игроки, которых переносим, должны видеть сцену
   if ((scene.ownership?.default ?? 0) < CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER) await scene.update({ "ownership.default": CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER });
   progress?.end(`ProcWorld: карта «${scene.name}» готова.`);
   progress = null;
   await scene.activate();
   await show(scene.id, [x, y]);
+  // с карты местности ушли все герои — зрители без своего персонажа уходят следом, иначе пустая карта считалась бы открытой
+  const all = local && !source.tokens.some(t => isHero(t) && !ids.has(t.actorId));
   for (const user of game.users.filter(u => u.active && !u.isGM)) {
-    const goes = [...ids].some(id => game.actors.get(id)?.testUserPermission(user, "OWNER"));
+    const goes = all || [...ids].some(id => game.actors.get(id)?.testUserPermission(user, "OWNER"));
     game.socket.emit(`module.${ID}`, { act: "view", userId: user.id,
       sceneId: goes ? scene.id : source.id, pos: goes ? [x, y] : null });
   }
   // с локальных карт группа уходит целиком (на карте мира остаётся фишка отряда)
-  if (source.getFlag(ID, "type") !== "world") {
-    const here = srcIds.filter(id => source.tokens.has(id));
+  if (local) {
+    const here = source.tokens.filter(t => isHero(t) && ids.has(t.actorId)).map(t => t.id); // вместе с лишними копиями фишек
     if (here.length) await source.deleteEmbeddedDocuments("Token", here);
   }
   queueCleanup([source.id], who ?? group.map(t => t.name).join(", "));
@@ -1096,67 +1100,6 @@ export async function regenerateDungeon(key) {
   for (let n = 2; n <= 10; n++) await mutate(`d:${key}/${n}`, st => { for (const k of Object.keys(st)) delete st[k]; });
   ui.notifications.info(`ProcWorld: подземелье ${key} будет создано заново при следующем входе.`);
 }
-
-// ---------------------------------------------------------------- Удаление пустых карт
-let cleanQueue = Promise.resolve();
-// Какие карты уже предлагали удалить, пока там никого нет (чтобы не спрашивать каждые полминуты)
-const asked = new Set();
-const emptyScenes = (ids, manual = false) => ids.map(id => game.scenes.get(id)).filter(s => s && ["local", "dungeon"].includes(s.getFlag(ID, "type"))
-  && !(s.getFlag(ID, "type") === "dungeon" && !manual && game.settings.get(ID, "dunKeep")) // подземелья сохраняются со всем состоянием
-  && !s.active && s.id !== canvas.scene?.id && !heroCount(s));
-
-// Очистка берёт на себя и «ещё смотрят»: игроки переключаются на новую сцену не сразу, поэтому такие карты проверяем снова через несколько секунд
-function queueCleanup(ids, who, tries = 0) {
-  cleanQueue = cleanQueue.then(async () => {
-    const waiting = await cleanup(ids, who);
-    if (waiting.length && tries < 12) setTimeout(() => queueCleanup(waiting, who, tries + 1), 4000);
-  }).catch(err => console.error(ID, err));
-}
-function sweep() {
-  queueCleanup(game.scenes.filter(s => ["local", "dungeon"].includes(s.getFlag(ID, "type"))).map(s => s.id), null);
-}
-const watched = scene => game.users.some(u => u.active && u.id !== game.user.id && u.viewedScene === scene.id);
-
-// Возвращает карты, которые пока нельзя трогать из-за наблюдателей (их проверим позже)
-async function cleanup(ids, who, manual = false) {
-  const mode = manual ? "ask" : game.settings.get(ID, "cleanup");
-  if (!game.users.activeGM?.isSelf || mode === "never") return [];
-  const all = emptyScenes(ids, manual).filter(s => manual || (!s.getFlag(ID, "keep") && !asked.has(s.id)));
-  const waiting = all.filter(watched).map(s => s.id), list = all.filter(s => !watched(s));
-  if (!list.length) return waiting;
-  let answer = mode === "always" ? "yes" : null;
-  if (mode === "ask") {
-    const names = list.map(s => `«${s.name}»`).join(", ");
-    for (const s of list) asked.add(s.id);
-    answer = await foundry.applications.api.DialogV2.wait({
-      window: { title: "ProcWorld: удалить карту?" }, rejectClose: false,
-      content: `<p>${who ? `Игроки (${who}) покинули` : "Игроков больше нет на"} ${names}. Больше там никого нет.</p>
-        <p>Удалить ${list.length > 1 ? "эти карты" : "эту карту"}? Убитые существа сохранятся, а при повторном заходе карта создастся заново точно такой же.</p>
-        <p>«Оставить» — карта останется, а когда игроки уйдут с неё снова, я спрошу ещё раз.</p>`,
-      buttons: [{ action: "yes", label: "Удалить", default: true }, { action: "keep", label: "Оставить" }]
-    });
-  }
-  if (answer === "keep") for (const s of list) await s.setFlag(ID, "keep", true);
-  if (answer !== "yes") return waiting;
-  for (const s of list) {
-    if (s.active || s.id === canvas.scene?.id || heroCount(s)) continue;
-    unloading.add(s.id); models.delete(s.id); asked.delete(s.id);
-    await safe("Подземелье: двери", () => saveDoors(s));
-    await s.delete();
-  }
-  return waiting;
-}
-
-// Кнопка мастера: показать все покинутые карты и предложить удалить, даже если раньше выбрали «Оставить»
-async function cleanDialog() {
-  const ids = game.scenes.filter(s => ["local", "dungeon"].includes(s.getFlag(ID, "type"))).map(s => s.id);
-  if (!emptyScenes(ids, true).length) return ui.notifications.info("Покинутых карт нет: на всех картах модуля есть игроки или вы сейчас на них.");
-  const waiting = await cleanup(ids, null, true);
-  if (waiting.length) ui.notifications.info("Некоторые карты ещё открыты у игроков, их можно убрать позже.");
-}
-
-// Раз в минуту проверяем, не остались ли пустые карты, которые не успели предложить удалить (переход мимо кнопок, закрытое окно)
-setInterval(() => { if (game.ready && game.users?.activeGM?.isSelf) sweep(); }, 60000);
 
 // Отладка тумана: в консоли выполните procworldDebug()
 globalThis.procworldDebug = () => {

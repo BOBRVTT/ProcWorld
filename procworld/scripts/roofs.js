@@ -7,6 +7,7 @@ import { draw } from "./render.js";
 import { T } from "./gen.js";
 import { houseMat } from "./houses.js";
 import { signName } from "./art.js";
+import { viewRect } from "./raster.js";
 
 const PALETTE = {
   thatch: [0xb8954f, 0x9c7a3a, 0x7d602b], shingle: [0x7a5a3c, 0x654a30, 0x4f3a25], tile: [0xb5533a, 0x9a4330, 0x7a3426],
@@ -80,38 +81,54 @@ export function caveRoofOps(c, m, size) {
 
 // Окна здания (клетки стен с окнами) — для полупрозрачности рядом с окном
 function windowsOf(b, m) {
-  const out = [];
-  for (const key of m.windows ?? []) {
-    const x = key % m.N, y = Math.floor(key / m.N);
-    if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) out.push([x + 0.5, y + 0.5]);
-  }
+  const out = [], W = m.windows;
+  if (!W?.size) return out;
+  for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) if (x < m.N && W.has(y * m.N + x)) out.push([x + 0.5, y + 0.5]);
   return out;
 }
 
+const READABLE = 5; // название на крыше мельче стольких пикселей экрана не рисуем: его всё равно не прочесть
 export class Roofs {
   constructor(scene, model) {
-    this.scene = scene; this.m = model; this.size = scene.grid.size;
+    this.scene = scene; this.m = model; this.size = scene.grid.size; this.seed = scene.flags?.[ID]?.seed ?? 0;
     this.root = new PIXI.Container(); this.root.eventMode = "none";
-    const PT = foundry.canvas?.containers?.PreciseText ?? globalThis.PreciseText ?? PIXI.Text, seed = scene.flags?.[ID]?.seed ?? 0, s = this.size;
-    const v8 = !!PIXI.VERSION?.startsWith?.("8");
-    this.items = (model.blds ?? []).filter(b => !model.ruined && b.w >= 3 && b.h >= 3).map(b => {
-      const g = new PIXI.Container(), roof = new PIXI.Graphics(); draw(roof, roofOps(b, model, s)); g.addChild(roof);
-      const name = signName(b, seed);
-      if (name) { // 0.46: название заведения на крыше — исчезает вместе с крышей, когда герой входит
-        const fs = Math.max(12, Math.min(s * 0.55, (b.w * s) / Math.max(6, name.length) * 1.6));
-        const style = v8 ? { fontFamily: "Signika", fontSize: fs, fontWeight: "bold", fill: "#fff3d0", stroke: { color: "#2a1a0a", width: Math.max(3, fs / 6) }, align: "center", wordWrap: true, wordWrapWidth: b.w * s * 0.95 }
-          : { fontFamily: "Signika", fontSize: fs, fontWeight: "bold", fill: "#fff3d0", stroke: "#2a1a0a", strokeThickness: Math.max(3, fs / 6), align: "center", wordWrap: true, wordWrapWidth: b.w * s * 0.95 };
-        const t = new PT(name, style); t.anchor?.set(0.5, 0.5); t.position.set((b.x + b.w / 2) * s, (b.y + b.h / 2) * s); g.addChild(t);
-      }
-      this.root.addChild(g);
-      return { b, g, win: windowsOf(b, model), want: 1 };
-    });
+    const s = this.size;
+    // Рисунок крыши и название создаются, когда дом впервые попадает в кадр (в мегаполисе сотни домов)
+    const add = (b, win, ops, [x0, y0, x1, y1], cave = null) => { const g = this.root.addChild(new PIXI.Container()); g.visible = false; return { b, g, win, want: 1, ops, cave, on: false, box: [x0 * s, y0 * s, x1 * s, y1 * s] }; };
+    this.items = (model.blds ?? []).filter(b => !model.ruined && b.w >= 3 && b.h >= 3)
+      .map(b => add(b, windowsOf(b, model), () => roofOps(b, model, s), [b.x - 1, b.y - 1, b.x + b.w + 1, b.y + b.h + 1]));
     for (const c of model.caves5 ?? []) { // 0.48: пещеры в холмах
-      const g = new PIXI.Container(), roof = new PIXI.Graphics(); draw(roof, caveRoofOps(c, model, s)); g.addChild(roof); this.root.addChild(g);
-      this.items.push({ b: c, g, win: [], want: 1, cave: new Set(c.floor) });
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const q of c.cells) { const x = q % model.N, y = q / model.N | 0; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      this.items.push(add(c, [], () => caveRoofOps(c, model, s), [x0 - 4, y0 - 4, x1 + 5, y1 + 5], new Set(c.floor)));
     }
-    this.last = 0;
+    this.last = 0; this.eyes = null; this.moving = true; this.viewSig = "";
     this.tick = () => { try { this.update(); } catch (err) { report("Крыши", err, { quiet: true }); this.detach(); } };
+  }
+  // 0.46: название заведения на крыше — исчезает вместе с крышей, когда герой входит
+  label(it) {
+    const { b } = it, s = this.size, name = it.cave ? null : signName(b, this.seed);
+    it.name = null; if (!name) return;
+    const PT = foundry.canvas?.containers?.PreciseText ?? globalThis.PreciseText ?? PIXI.Text, v8 = !!PIXI.VERSION?.startsWith?.("8");
+    const fs = Math.max(12, Math.min(s * 0.55, (b.w * s) / Math.max(6, name.length) * 1.6));
+    const style = { fontFamily: "Signika", fontSize: fs, fontWeight: "bold", fill: "#fff3d0", align: "center", wordWrap: true, wordWrapWidth: b.w * s * 0.95,
+      ...(v8 ? { stroke: { color: "#2a1a0a", width: Math.max(3, fs / 6) } } : { stroke: "#2a1a0a", strokeThickness: Math.max(3, fs / 6) }) };
+    const t = it.name = new PT(name, style); t.anchor?.set(0.5, 0.5); t.position.set((b.x + b.w / 2) * s, (b.y + b.h / 2) * s); it.g.addChild(t);
+  }
+  // Крыши за краем кадра не рисуются
+  cull() {
+    const v = viewRect(this.root.position.x, this.root.position.y), sig = `${Math.round(v.l)},${Math.round(v.t)},${Math.round(v.r)},${Math.round(v.b)}`;
+    if (sig === this.viewSig) return;
+    this.viewSig = sig;
+    const text = this.size * 0.55 * v.sc >= READABLE;
+    for (const it of this.items) {
+      const [x0, y0, x1, y1] = it.box, on = x1 > v.l && x0 < v.r && y1 > v.t && y0 < v.b;
+      if (on && it.ops) { const roof = new PIXI.Graphics(); draw(roof, it.ops()); it.g.addChild(roof); it.ops = null; }
+      if (on && text && it.name === undefined) this.label(it);
+      if (it.name) it.name.visible = text;
+      if (on && !it.on) it.g.alpha = it.want;
+      it.on = on; it.g.visible = on && it.g.alpha > 0.01;
+    }
   }
   attach() {
     const d = canvas.dimensions;
@@ -130,18 +147,30 @@ export class Roofs {
   }
   update(force = false) {
     const now = Date.now();
-    if (!force && now - this.last < 150) { this.fade(); return; }
-    this.last = now;
+    if (force || now - this.last >= 150) { this.last = now; this.look(); }
+    this.cull();
+    if (this.moving) this.fade();
+  }
+  look() {
     const eyes = this.viewers(), base = game.user.isGM ? 0.35 : 1, win = (Number(game.settings.get(ID, "windowRange")) || 10) / (this.scene.grid.distance || 5) + 0.5;
+    const sig = `${base}|${win}|${eyes.map(e => `${e.x.toFixed(2)},${e.y.toFixed(2)}`).join(";")}`;
+    if (sig === this.eyes) return; // никто не двигался — крыши те же
+    this.eyes = sig; this.moving = true;
     for (const it of this.items) {
       if (it.cave) { const N = this.m.N, inC = eyes.some(e => it.cave.has(Math.floor(e.y) * N + Math.floor(e.x))); it.want = inC ? 0 : base; continue; }
       const { b } = it, root = b.pid >= 0 ? this.m.blds[b.pid] ?? b : b; // 0.48: дом с пристройками — одна крыша для глаз
-      const group = [root, ...(root.ann ?? []).map(k => this.m.blds[k]).filter(Boolean)];
+      const group = it.group ??= [root, ...(root.ann ?? []).map(k => this.m.blds[k]).filter(Boolean)];
       const inside = eyes.some(e => group.some(q => e.x > q.x && e.x < q.x + q.w && e.y > q.y && e.y < q.y + q.h));
       const nearWin = !inside && it.win.some(([wx, wy]) => eyes.some(e => Math.hypot(e.x - wx, e.y - wy) <= win));
       it.want = inside ? 0 : nearWin ? Math.min(base, 0.45) : base;
     }
-    this.fade();
   }
-  fade() { for (const it of this.items) { const a = it.g.alpha; if (Math.abs(a - it.want) > 0.01) it.g.alpha = a + (it.want - a) * 0.25; else it.g.alpha = it.want; it.g.visible = it.g.alpha > 0.01; } }
+  fade() {
+    this.moving = false;
+    for (const it of this.items) {
+      const a = it.g.alpha, far = it.on && Math.abs(a - it.want) > 0.01;
+      it.g.alpha = far ? a + (it.want - a) * 0.25 : it.want; it.g.visible = it.on && it.g.alpha > 0.01;
+      if (far) this.moving = true;
+    }
+  }
 }
